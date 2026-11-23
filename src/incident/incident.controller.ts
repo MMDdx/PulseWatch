@@ -12,12 +12,12 @@ export class IncidentController {
   
   @Get("/:organizationId")
   getAllIncidents(@Query() organizationId : string ,@CurrentUser() currentUser: AuthUser) {
-    return this.incidentService.getAllIncidents(currentUser);
+    return this.incidentService.getAllIncidents(organizationId, currentUser);
   }
 
   @Post("/:organizationId")
   createIncident(@Query() organizationId:string ,@Body() createIncidentDto: CreateIncidentDto, @CurrentUser() currentUser: AuthUser) {
-    return this.incidentService.createIncident(createIncidentDto, currentUser)
+    return this.incidentService.createIncident(organizationId, createIncidentDto, currentUser)
   }
 
   @Get("/:organizationId/:incidentId")
