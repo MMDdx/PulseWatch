@@ -15,11 +15,6 @@ export class IncidentController {
     return this.incidentService.getAllIncidents(organizationId, currentUser);
   }
 
-  @Post("/:organizationId")
-  createIncident(@Query() organizationId:string ,@Body() createIncidentDto: CreateIncidentDto, @CurrentUser() currentUser: AuthUser) {
-    return this.incidentService.createIncident(organizationId, createIncidentDto, currentUser)
-  }
-
   @Get("/:organizationId/:incidentId")
   getIncident(@Query() incidentId: string ,@Query() organizationId :string, @CurrentUser() currentUser: AuthUser) {
     return this.incidentService.getIncident(incidentId, organizationId, currentUser);

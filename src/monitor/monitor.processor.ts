@@ -1,12 +1,13 @@
 import { Processor, WorkerHost } from "@nestjs/bullmq";
-import { Job } from "bullmq";
-import { PrismaService } from '../prisma/prisma.service.js';
-import { MonitorCheckerService } from './monitor-checker.service.js';
-import { MonitorCheckService } from './monitor-check.service.js';
+import type { Job } from "bullmq";
+
+import { PrismaService } from "../prisma/prisma.service.js";
+import { MonitorCheckerService } from "./monitor-checker.service.js";
+import { MonitorCheckService } from "./monitor-check.service.js";
 import { MonitorStatus, OrganizationRole } from "../generated/prisma/enums.js";
-import { MonitorQueueService } from './monitor-queue.service.js';
-import { NotificationsService } from '../notifications/notifications.service.js';
-import {MonitorLockService} from './monitor-lock.service.js';
+import { MonitorQueueService } from "./monitor-queue.service.js";
+import { NotificationsService } from "../notifications/notifications.service.js";
+import { MonitorLockService } from "./monitor-lock.service.js";
 import { IncidentService } from "../incident/incident.service.js";
 
 @Processor("monitor-checks")
@@ -49,13 +50,13 @@ export class MonitorProcessor extends WorkerHost {
       return;
     }
 
-    // 3. Calculate how long the Redis lock should remain valid.
+    // 3. Calculate Redis lock TTL.
     const lockTtlMs = Math.max(
       (initialMonitor.timeoutSeconds + 30) * 1000,
       60000,
     );
 
-    // 4. Try to acquire the lock for this monitor.
+    // 4. Acquire the lock.
     const lockToken = await this.monitorLockService.acquire(
       monitorId,
       lockTtlMs,
@@ -80,23 +81,23 @@ export class MonitorProcessor extends WorkerHost {
         return;
       }
 
-      // 6. Perform the HTTP check.
+      // 6. Perform HTTP check.
       console.log("Starting HTTP check...");
 
       const result = await this.monitorCheckerService.check(monitor);
 
       console.log("Check result:", result);
 
-      // 7. Save the result in the database.
+      // 7. Save MonitorCheck.
       await this.monitorCheckService.createCheck(monitor.id, result);
 
       console.log("MonitorCheck saved successfully!");
 
-      // 8. Update the failure counter and potentially pause the monitor.
+      // 8. Update failure counter and determine required actions.
       const outcome = await this.prisma.$transaction(async (tx) => {
-        // Successful check: reset failure counter
+        // Successful check: reset consecutive failure counter.
         if (result.status === "SUCCESS") {
-          await tx.monitor.updateMany({
+          const resetResult = await tx.monitor.updateMany({
             where: {
               id: monitorId,
               status: MonitorStatus.ACTIVE,
@@ -109,10 +110,11 @@ export class MonitorProcessor extends WorkerHost {
           return {
             shouldNotify: false,
             shouldOpenIncident: false,
+            shouldResolveIncident: resetResult.count === 1,
           };
         }
 
-        // Failed check: increment failure counter
+        // Failed check: increment failure counter atomically.
         const incrementResult = await tx.monitor.updateMany({
           where: {
             id: monitorId,
@@ -125,14 +127,16 @@ export class MonitorProcessor extends WorkerHost {
           },
         });
 
+        // Monitor may already have been paused.
         if (incrementResult.count === 0) {
           return {
             shouldNotify: false,
             shouldOpenIncident: false,
+            shouldResolveIncident: false,
           };
         }
 
-        // Get the updated failure count
+        // Get updated failure count.
         const updatedMonitor = await tx.monitor.findUniqueOrThrow({
           where: { id: monitorId },
           select: {
@@ -140,7 +144,7 @@ export class MonitorProcessor extends WorkerHost {
           },
         });
 
-        // Pause after 6 consecutive failures
+        // Pause after six consecutive failures.
         const pauseResult = await tx.monitor.updateMany({
           where: {
             id: monitorId,
@@ -157,33 +161,46 @@ export class MonitorProcessor extends WorkerHost {
         return {
           shouldNotify: pauseResult.count === 1,
           shouldOpenIncident: updatedMonitor.consecutiveFailures >= 3,
+          shouldResolveIncident: false,
         };
       });
 
-      // Open an incident after 3 consecutive failures
+      // 9. Update notification state.
+      shouldNotify = outcome.shouldNotify;
+
+      if (shouldNotify) {
+        monitorForNotification = monitor;
+      }
+
+      // 10. Resolve existing incident after successful check.
+      if (outcome.shouldResolveIncident) {
+        const resolved =
+          await this.incidentService.resolveIncidentForMonitor(monitorId);
+
+        console.log(`Resolved incidents: ${resolved.count}`);
+      }
+
+      // 11. Open an incident after three consecutive failures.
       if (outcome.shouldOpenIncident) {
         await this.incidentService.openIncidentForMonitor(
           monitorId,
           `${monitor.name} is experiencing downtime`,
         );
-      }
 
-      // Remember whether we need to send the pause notification
-      if (outcome.shouldNotify) {
-        monitorForNotification = monitor;
+        console.log("Incident opened or already exists.");
       }
     } finally {
-      // 9. Always attempt to release the Redis lock.
+      // 12. Always attempt to release Redis lock.
       try {
         await this.monitorLockService.release(monitorId, lockToken);
         console.log("Monitor lock released.");
       } catch (error) {
         console.error("Failed to release monitor lock:", error);
-        // The Redis TTL will eventually expire the lock.
+        // Redis TTL will eventually expire the lock.
       }
     }
 
-    // 10. Notify organization administrators after releasing the lock.
+    // 13. Notify organization administrators after releasing the lock.
     if (shouldNotify && monitorForNotification) {
       console.log("FAILURE THRESHOLD REACHED!");
 
