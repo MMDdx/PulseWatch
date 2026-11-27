@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from "../prisma/prisma.service.js";
 import type { AuthUser } from "../auth/types/auth-user.type.js";
 import { CreateIncidentDto } from "./dtos/create-incident.dto.js";
-import {OrganizationAccessService} from "../common/organization-access.service.js";
+import { OrganizationAccessService } from "../common/organization-access.service.js";
+import { IncidentStatus } from "../generated/prisma/enums.js";
 
 @Injectable()
 export class IncidentService {
@@ -34,6 +35,32 @@ export class IncidentService {
       }
     })
   }
+
+  async openIncidentForMonitor(monitorId: string, title: string) {
+    const existingIncident = await this.prisma.incident.findFirst({
+      where: {
+        monitorId,
+        status: {
+          in: [
+            IncidentStatus.OPEN,
+            IncidentStatus.ACKNOWLEDGED,
+          ],
+        },
+      },
+    });
+
+    if (existingIncident) {
+      return existingIncident;
+    }
+
+    return this.prisma.incident.create({
+      data: {
+        monitorId,
+        title,
+      },
+    });
+  }
+
 
   async getIncident(organizationId:string, incidentId: string, currentUser: AuthUser) {
     await this.organizationAccessService.getOrganizationWithMembership(organizationId, currentUser.id)

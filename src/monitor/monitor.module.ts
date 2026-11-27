@@ -10,6 +10,7 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { MonitorLockService } from './monitor-lock.service.js';
 import { CommonModule } from "../common/common.module.js";
 import { NotificationsModule } from "../notifications/notifications.module.js";
+import { IncidentModule } from "../incident/incident.module.js";
 
 @Module({
   controllers: [MonitorController],
@@ -20,6 +21,6 @@ import { NotificationsModule } from "../notifications/notifications.module.js";
 
   imports: [BullModule.registerQueue({
     name: "monitor-checks",
-  }), CommonModule, NotificationsModule],
+  }), CommonModule, NotificationsModule, IncidentModule],
 })
 export class MonitorModule {}

@@ -7,6 +7,7 @@ import { MonitorStatus, OrganizationRole } from "../generated/prisma/enums.js";
 import { MonitorQueueService } from './monitor-queue.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import {MonitorLockService} from './monitor-lock.service.js';
+import { IncidentService } from "../incident/incident.service.js";
 
 @Processor("monitor-checks")
 export class MonitorProcessor extends WorkerHost {
@@ -17,6 +18,7 @@ export class MonitorProcessor extends WorkerHost {
     private readonly monitorQueueService: MonitorQueueService,
     private readonly notificationsService: NotificationsService,
     private readonly monitorLockService: MonitorLockService,
+    private readonly incidentService: IncidentService,
   ) {
     super();
   }
@@ -91,8 +93,8 @@ export class MonitorProcessor extends WorkerHost {
       console.log("MonitorCheck saved successfully!");
 
       // 8. Update the failure counter and potentially pause the monitor.
-      shouldNotify = await this.prisma.$transaction(async (tx) => {
-        // Successful check: reset the consecutive failure counter.
+      const outcome = await this.prisma.$transaction(async (tx) => {
+        // Successful check: reset failure counter
         if (result.status === "SUCCESS") {
           await tx.monitor.updateMany({
             where: {
@@ -104,10 +106,13 @@ export class MonitorProcessor extends WorkerHost {
             },
           });
 
-          return false;
+          return {
+            shouldNotify: false,
+            shouldOpenIncident: false,
+          };
         }
 
-        // Failed check: increment the counter atomically.
+        // Failed check: increment failure counter
         const incrementResult = await tx.monitor.updateMany({
           where: {
             id: monitorId,
@@ -120,12 +125,22 @@ export class MonitorProcessor extends WorkerHost {
           },
         });
 
-        // Monitor may already have been paused.
         if (incrementResult.count === 0) {
-          return false;
+          return {
+            shouldNotify: false,
+            shouldOpenIncident: false,
+          };
         }
 
-        // Check whether the failure threshold has been reached.
+        // Get the updated failure count
+        const updatedMonitor = await tx.monitor.findUniqueOrThrow({
+          where: { id: monitorId },
+          select: {
+            consecutiveFailures: true,
+          },
+        });
+
+        // Pause after 6 consecutive failures
         const pauseResult = await tx.monitor.updateMany({
           where: {
             id: monitorId,
@@ -139,12 +154,22 @@ export class MonitorProcessor extends WorkerHost {
           },
         });
 
-        // Only the job that successfully paused the monitor
-        // should send the notification.
-        return pauseResult.count === 1;
+        return {
+          shouldNotify: pauseResult.count === 1,
+          shouldOpenIncident: updatedMonitor.consecutiveFailures >= 3,
+        };
       });
 
-      if (shouldNotify) {
+      // Open an incident after 3 consecutive failures
+      if (outcome.shouldOpenIncident) {
+        await this.incidentService.openIncidentForMonitor(
+          monitorId,
+          `${monitor.name} is experiencing downtime`,
+        );
+      }
+
+      // Remember whether we need to send the pause notification
+      if (outcome.shouldNotify) {
         monitorForNotification = monitor;
       }
     } finally {

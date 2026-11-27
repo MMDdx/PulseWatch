@@ -6,6 +6,7 @@ import { CommonModule } from "../common/common.module.js";
 @Module({
   imports: [CommonModule],
   providers: [IncidentService],
-  controllers: [IncidentController]
+  controllers: [IncidentController],
+  exports: [IncidentService],
 })
 export class IncidentModule {}
