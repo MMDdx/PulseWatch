@@ -15,7 +15,6 @@ export class MonitorQueueService {
   }
 
   async monitorScheduleCheck(monitorId: string, intervalSeconds: number) {
-
     return this.monitorQueue.upsertJobScheduler(
       `monitor-${monitorId}`,
       {
@@ -35,8 +34,13 @@ export class MonitorQueueService {
     );
   }
 
-  async removeMonitorCheck(monitorId: string) {
-    return this.monitorQueue.remove(`monitor-${monitorId}`);
-  }
+  async removeMonitorCheck(monitorId: string): Promise<boolean> {
+    const schedulerId = `monitor-${monitorId}`;
 
+    const removed = await this.monitorQueue.removeJobScheduler(schedulerId);
+
+    console.log(`Scheduler removal result: ${removed}`);
+
+    return removed;
+  }
 }

@@ -205,8 +205,14 @@ export class MonitorProcessor extends WorkerHost {
       console.log("FAILURE THRESHOLD REACHED!");
 
       try {
-        await this.monitorQueueService.removeMonitorCheck(monitorId);
-        console.log("Recurring scheduler removed.");
+        const removed =
+          await this.monitorQueueService.removeMonitorCheck(monitorId);
+
+        if (removed) {
+          console.log("Recurring scheduler successfully removed.");
+        } else {
+          console.warn("Recurring scheduler was not found.");
+        }
       } catch (error) {
         console.error("Failed to remove recurring scheduler:", error);
       }
