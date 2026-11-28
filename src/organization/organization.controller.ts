@@ -28,7 +28,7 @@ export class OrganizationController {
   }
 
   @Get("/:id")
-  getOrganization(@Param("id") id: number, @CurrentUser() user: AuthUser) {
+  getOrganization(@Param("id") id: string, @CurrentUser() user: AuthUser) {
     return this.OrganizationService.getOrganizationById(id, user);
   }
 
