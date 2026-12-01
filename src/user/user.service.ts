@@ -7,12 +7,18 @@ export class UserService {
 
     async createUser(email: string, passwordHash: string) {
         return this.prisma.user.create({
-            data:{
-                email,
-                passwordHash,
-                role: "USER"
-            }
-        })
+          data: {
+            email,
+            passwordHash,
+            role: "USER",
+          },
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            createdAt: true,
+          },
+        });
     }
 
     async findUserByEmail(email: string) {
