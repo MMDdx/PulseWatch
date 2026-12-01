@@ -1,12 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-
+import { hash } from "argon2";
 import { randomUUID } from "node:crypto";
 import { Test } from "@nestjs/testing";
 import { ValidationPipe, INestApplication } from "@nestjs/common";
 import request from "supertest";
-
+import { NotificationsService } from "../../src/notifications/notifications.service.js";
 import { AppModule } from "../../src/app.module.js";
 import { PrismaService } from "../../src/prisma/prisma.service.js";
+
+
+const loginEmail = `login-e2e-${randomUUID()}@example.test`;
+const loginPassword = "LoginPassword123!";
+
+let accessToken = "";
 
 describe("Authentication E2E tests", () => {
   let app: INestApplication | undefined;
@@ -18,7 +24,10 @@ describe("Authentication E2E tests", () => {
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(NotificationsService)
+      .useValue({})
+      .compile();
 
     app = moduleRef.createNestApplication();
 
@@ -32,16 +41,30 @@ describe("Authentication E2E tests", () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+
+    // @ts-ignore
+    await prisma.user.create({
+      data: {
+        email: loginEmail,
+        passwordHash: await hash(loginPassword),
+      },
+    });
   });
 
   afterAll(async () => {
-    if (prisma) {
-      await prisma.user.deleteMany({
-        where: { email: testEmail },
-      });
+    try {
+      if (prisma) {
+        await prisma.user.deleteMany({
+          where: {
+            email: {
+              in: [testEmail, loginEmail],
+            },
+          },
+        });
+      }
+    } finally {
+      await app?.close();
     }
-
-    await app?.close();
   });
 
   test("should register a user with valid credentials", async () => {
@@ -98,6 +121,49 @@ describe("Authentication E2E tests", () => {
 
   test("should reject access to protected organization routes without JWT", async () => {
     const response = await request(app!.getHttpServer()).get("/organization");
+
+    expect(response.status).toBe(401);
+  });
+
+  test("should login with valid credentials and return JWT", async () => {
+    const response = await request(app!.getHttpServer())
+      .post("/auth/login")
+      .send({
+        email: loginEmail,
+        password: loginPassword,
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body.accessToken).toBeDefined();
+    expect(typeof response.body.accessToken).toBe("string");
+
+    accessToken = response.body.accessToken;
+  });
+
+  test("should reject login with an incorrect password", async () => {
+    const response = await request(app!.getHttpServer())
+      .post("/auth/login")
+      .send({
+        email: loginEmail,
+        password: "WrongPassword123!",
+      });
+
+    expect(response.status).toBe(401);
+  });
+
+  test("should access protected organization routes with valid JWT", async () => {
+    const response = await request(app!.getHttpServer())
+      .get("/organization")
+      .set("Authorization", `Bearer ${accessToken}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toBeArray();
+  });
+
+  test("should reject an invalid JWT", async () => {
+    const response = await request(app!.getHttpServer())
+      .get("/organization")
+      .set("Authorization", "Bearer invalid.token.here");
 
     expect(response.status).toBe(401);
   });

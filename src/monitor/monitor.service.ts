@@ -25,10 +25,11 @@ export class MonitorService {
     createMonitorDto: CreateMonitorDto,
     user: AuthUser,
   ) {
-    const { membership } = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
     this.organizationAccessService.assertOrganizationAdmin(membership);
     return this.prisma.monitor.create({
       data: {
@@ -42,10 +43,11 @@ export class MonitorService {
   }
 
   async getAllMonitors(organizationId: string, user: AuthUser) {
-    const {} = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const {} =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
 
     return this.prisma.monitor.findMany({
       where: {
@@ -59,15 +61,16 @@ export class MonitorService {
     organizationId: string,
     user: AuthUser,
   ) {
-    const {} = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const {} =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
 
     const monitor = await this.prisma.monitor.findUnique({
       where: {
         id: monitorId,
-        organizationId
+        organizationId,
       },
     });
     if (!monitor) {
@@ -82,10 +85,11 @@ export class MonitorService {
     organizationId: string,
     user: AuthUser,
   ) {
-    const { membership } = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
     const monitor = await this.prisma.monitor.findFirst({
@@ -109,8 +113,11 @@ export class MonitorService {
         timeoutSeconds: updateDto.timeoutSeconds,
       },
     });
-    if (currentMonitor.status === "ACTIVE"){
-      await this.monitorQueueService.monitorScheduleCheck(monitorId, currentMonitor.intervalSeconds)
+    if (currentMonitor.status === "ACTIVE") {
+      await this.monitorQueueService.monitorScheduleCheck(
+        monitorId,
+        currentMonitor.intervalSeconds,
+      );
     }
 
     return currentMonitor;
@@ -121,10 +128,11 @@ export class MonitorService {
     organizationId: string,
     user: AuthUser,
   ) {
-    const { membership } = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
     const monitor = await this.prisma.monitor.findFirst({
@@ -137,7 +145,7 @@ export class MonitorService {
       throw new NotFoundException("Monitor not found!");
     }
 
-    const currentMonitor =await this.prisma.monitor.delete({
+    const currentMonitor = await this.prisma.monitor.delete({
       where: {
         id: monitorId,
       },
@@ -146,21 +154,21 @@ export class MonitorService {
     return currentMonitor;
   }
 
-
-
-
   async pauseMonitor(
     organizationId: string,
     monitorId: string,
     user: AuthUser,
   ) {
-    const { membership } = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
-    const monitor= await this.prisma.monitor.update({
+    await this.assertMonitorBelongsToOrganization(organizationId, monitorId);
+
+    const monitor = await this.prisma.monitor.update({
       where: {
         id: monitorId,
       },
@@ -177,13 +185,14 @@ export class MonitorService {
     monitorId: string,
     user: AuthUser,
   ) {
-    const { membership } = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
-
+    await this.assertMonitorBelongsToOrganization(organizationId, monitorId);
 
     const activeMonitor = await this.prisma.monitor.update({
       where: {
@@ -191,7 +200,7 @@ export class MonitorService {
       },
       data: {
         status: "ACTIVE",
-        consecutiveFailures : 0
+        consecutiveFailures: 0,
       },
     });
     await this.monitorQueueService.monitorScheduleCheck(
@@ -202,10 +211,11 @@ export class MonitorService {
   }
 
   async runCheck(organizationId: string, monitorId: string, user: AuthUser) {
-    const { membership } = await this.organizationAccessService.getOrganizationWithMembership(
-      organizationId,
-      user.id,
-    );
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
 
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
@@ -233,18 +243,28 @@ export class MonitorService {
     });
   }
 
-  async getChecks(organizationId: string, monitorId: string, user: AuthUser, query: GetChecksQueryDto) {
-    await this.organizationAccessService.getOrganizationWithMembership(organizationId,user.id);
+  async getChecks(
+    organizationId: string,
+    monitorId: string,
+    user: AuthUser,
+    query: GetChecksQueryDto,
+  ) {
+    await this.organizationAccessService.getOrganizationWithMembership(
+      organizationId,
+      user.id,
+    );
+
+    await this.assertMonitorBelongsToOrganization(organizationId, monitorId);
 
     const monitor = await this.prisma.monitor.findFirst({
-      where:{
+      where: {
         id: monitorId,
         organizationId,
       },
-      select:{
-        id : true
-      }
-    })
+      select: {
+        id: true,
+      },
+    });
 
     if (!monitor) {
       throw new NotFoundException("Monitor not found.");
@@ -268,36 +288,46 @@ export class MonitorService {
       data: checks,
       total,
       limit: query.limit,
-      totalPages: Math.ceil(total / query.limit)
-    }
+      totalPages: Math.ceil(total / query.limit),
+    };
   }
 
-  async getMonitorChecksStats(organizationId: string,monitorId: string, query: MonitorStatsQueryDto, user: AuthUser) {
-      await this.organizationAccessService.getOrganizationWithMembership(organizationId,user.id)
+  async getMonitorChecksStats(
+    organizationId: string,
+    monitorId: string,
+    query: MonitorStatsQueryDto,
+    user: AuthUser,
+  ) {
+    await this.organizationAccessService.getOrganizationWithMembership(
+      organizationId,
+      user.id,
+    );
+
+    await this.assertMonitorBelongsToOrganization(organizationId, monitorId);
 
     const endDate = new Date();
     const startDate = new Date(endDate);
 
     switch (query.period) {
-      case '1h':
+      case "1h":
         startDate.setHours(startDate.getHours() - 1);
         break;
-      case '7d':
+      case "7d":
         startDate.setDate(startDate.getDate() - 7);
         break;
-      case '24h':
+      case "24h":
       default:
         startDate.setHours(startDate.getHours() - 24);
         break;
     }
 
     const [stats] = await this.prisma.$queryRaw<
-        {
-          totalChecks: number;
-          failedChecks: number;
-          successfulChecks: number;
-          averageResponseTime: number | null;
-        }[]
+      {
+        totalChecks: number;
+        failedChecks: number;
+        successfulChecks: number;
+        averageResponseTime: number | null;
+      }[]
     >`
       SELECT
         COUNT(*)::int AS "totalChecks",
@@ -316,7 +346,10 @@ export class MonitorService {
         AND "checkedAt" < ${endDate}
     `;
 
-    const uptimePercentage = stats.totalChecks === 0 ? null : (stats.successfulChecks / stats.totalChecks) * 100;
+    const uptimePercentage =
+      stats.totalChecks === 0
+        ? null
+        : (stats.successfulChecks / stats.totalChecks) * 100;
 
     return {
       period: query.period,
@@ -328,5 +361,22 @@ export class MonitorService {
     };
   }
 
+  private async assertMonitorBelongsToOrganization(
+    organizationId: string,
+    monitorId: string,
+  ): Promise<void> {
+    const monitor = await this.prisma.monitor.findFirst({
+      where: {
+        id: monitorId,
+        organizationId,
+      },
+      select: {
+        id: true,
+      },
+    });
 
+    if (!monitor) {
+      throw new NotFoundException("Monitor not found.");
+    }
+  }
 }

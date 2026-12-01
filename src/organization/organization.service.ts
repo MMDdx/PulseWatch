@@ -15,8 +15,10 @@ import { OrganizationAccessService } from "../common/organization-access.service
 
 @Injectable()
 export class OrganizationService {
-  constructor(private readonly prisma: PrismaService,
-              private organizationAccessService: OrganizationAccessService,) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private organizationAccessService: OrganizationAccessService,
+  ) {}
 
   async createOrganization(dto: createOrganizationDto, user: AuthUser) {
     return await this.prisma.organization.create({
@@ -45,8 +47,8 @@ export class OrganizationService {
     });
   }
 
-  async getOrganizationById(id: any, user: AuthUser) {
-    return this.prisma.organization.findUnique({
+  async getOrganizationById(id: string, user: AuthUser) {
+    const organization = await this.prisma.organization.findFirst({
       where: {
         id,
         memberships: {
@@ -56,36 +58,60 @@ export class OrganizationService {
         },
       },
     });
+
+    if (!organization) {
+      throw new NotFoundException("Organization not found");
+    }
+
+    return organization;
   }
 
-  async addMemberToOrganization(id: string, addMemberDto: AddMemberToOrganizationDto, user: AuthUser,) {
-    const { organization, membership } = await this.organizationAccessService.getOrganizationWithMembership(id, user.id);
+  async addMemberToOrganization(
+    id: string,
+    addMemberDto: AddMemberToOrganizationDto,
+    user: AuthUser,
+  ) {
+    const { organization, membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        id,
+        user.id,
+      );
 
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
-      try {
-        return await this.prisma.organizationMember.create({
-          data: {
-            organizationId: id,
-            userId: addMemberDto.memberId,
-            role: addMemberDto.role,
-          },
-        });
-      } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === "P2002"
-        ) {
-          throw new ConflictException(
-            "User is already a member of this organization.",
-          );
-        }
+    if (membership.role === "ADMIN" && addMemberDto.role !== "MEMBER") {
+      throw new ForbiddenException(
+        "Admins can only add members with the MEMBER role.",
+      );
+    }
 
-        throw error;
+    try {
+      return await this.prisma.organizationMember.create({
+        data: {
+          organizationId: id,
+          userId: addMemberDto.memberId,
+          role: addMemberDto.role,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        throw new ConflictException(
+          "User is already a member of this organization.",
+        );
       }
+
+      throw error;
+    }
   }
 
-  async deleteMemberFromOrganization(id: string, memberId: string, user: AuthUser) {
+  async deleteMemberFromOrganization(
+    id: string,
+    memberId: string,
+    user: AuthUser,
+  ) {
     const { membership, organization } =
       await this.organizationAccessService.getOrganizationWithMembership(
         id,
@@ -94,7 +120,7 @@ export class OrganizationService {
 
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
-    if (membership.role === "ADMIN"){
+    if (membership.role === "ADMIN") {
       const targetMembership = await this.prisma.organizationMember.findUnique({
         where: {
           organizationId_userId: {
@@ -107,7 +133,7 @@ export class OrganizationService {
       if (!targetMembership) {
         throw new NotFoundException("Member not found in this organization.");
       }
-      if(targetMembership.role !== "MEMBER"){
+      if (targetMembership.role !== "MEMBER") {
         throw new ForbiddenException("you cant delete ANOTHER Admin!");
       }
     }
@@ -116,10 +142,8 @@ export class OrganizationService {
         organizationId_userId: {
           organizationId: organization.id,
           userId: memberId,
-        }
+        },
       },
     });
-
   }
-
 }

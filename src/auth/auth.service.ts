@@ -1,4 +1,8 @@
-import {Injectable, NotFoundException, UnauthorizedException} from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  UnauthorizedException,
+} from "@nestjs/common";
 import {UserService} from "../user/user.service.js";
 import {registerDto} from "./dto/register.dto.js";
 import {verify, hash} from "argon2";
@@ -16,8 +20,10 @@ export class AuthService {
             throw new UnauthorizedException("please provide all fields! (email, password, confirmPassword)");
         }
 
-        if (password != confirmPassword){
-            throw new UnauthorizedException("Password and confirm password do not match!");
+        if (password != confirmPassword) {
+          throw new BadRequestException(
+            "Password and confirm password do not match!",
+          );
         }
         const hashedPassword = await hash(password);
         return this.userService.createUser(email, hashedPassword)

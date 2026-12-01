@@ -1,23 +1,48 @@
-import { Body, Controller, Get, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
+
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
-import  type { AuthUser } from "../auth/types/auth-user.type.js";
+import type { AuthUser } from "../auth/types/auth-user.type.js";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard.js";
+
 import { IncidentService } from "./incident.service.js";
 import { CreateIncidentDto } from "./dtos/create-incident.dto.js";
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 
-@Controller('incident')
+@Controller("incident")
 @UseGuards(JwtAuthGuard)
 export class IncidentController {
   constructor(private readonly incidentService: IncidentService) {}
-  
+
+  @Post("/:organizationId")
+  createIncident(
+    @Param("organizationId") organizationId: string,
+    @Body() dto: CreateIncidentDto,
+    @CurrentUser() currentUser: AuthUser,
+  ) {
+    return this.incidentService.createIncident(
+      organizationId,
+      dto,
+      currentUser,
+    );
+  }
+
   @Get("/:organizationId")
-  getAllIncidents(@Query() organizationId : string ,@CurrentUser() currentUser: AuthUser) {
+  getAllIncidents(
+    @Param("organizationId") organizationId: string,
+    @CurrentUser() currentUser: AuthUser,
+  ) {
     return this.incidentService.getAllIncidents(organizationId, currentUser);
   }
 
   @Get("/:organizationId/:incidentId")
-  getIncident(@Query() incidentId: string ,@Query() organizationId :string, @CurrentUser() currentUser: AuthUser) {
-    return this.incidentService.getIncident(incidentId, organizationId, currentUser);
+  getIncident(
+    @Param("organizationId") organizationId: string,
+    @Param("incidentId") incidentId: string,
+    @CurrentUser() currentUser: AuthUser,
+  ) {
+    return this.incidentService.getIncident(
+      incidentId,
+      organizationId,
+      currentUser,
+    );
   }
-
 }
