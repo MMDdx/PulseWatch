@@ -14,7 +14,8 @@ import { IncidentModule } from './incident/incident.module.js';
 import { CommonModule } from "./common/common.module.js";
 import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
-
+import { RedisThrottlerStorage } from "./rate-limiting/redis-throttler-storage.js";
+import { RateLimitStorageModule } from "./rate-limiting/rate-limit-storage.module.js";
 
 @Module({
   imports: [
@@ -39,22 +40,28 @@ import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
     NotificationsModule,
     IncidentModule,
     CommonModule,
-    ThrottlerModule.forRoot({
-      throttlers: [
-        {
-          ttl: 60_000,
-          limit: 100,
-        },
-      ],
+    ThrottlerModule.forRootAsync({
+      imports: [RateLimitStorageModule],
+      inject: [RedisThrottlerStorage],
+      useFactory: (storage: RedisThrottlerStorage) => ({
+        throttlers: [
+          {
+            ttl: 60_000,
+            limit: 100,
+          },
+        ],
+        storage,
+      }),
     }),
   ],
 
   controllers: [AppController],
   providers: [
     AppService,
+    ThrottlerGuard,
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useExisting: ThrottlerGuard,
     },
   ],
 })
