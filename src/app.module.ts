@@ -12,6 +12,9 @@ import { createConnection } from "net";
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { IncidentModule } from './incident/incident.module.js';
 import { CommonModule } from "./common/common.module.js";
+import { APP_GUARD } from "@nestjs/core";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+
 
 @Module({
   imports: [
@@ -26,21 +29,33 @@ import { CommonModule } from "./common/common.module.js";
     MonitorModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
-      useFactory : (configService: ConfigService) => ({
+      useFactory: (configService: ConfigService) => ({
         connection: {
           host: configService.get<string>("REDIS_HOST", "127.0.0.1"),
-          port: configService.get<string>("REDIS_PORT", "6379")
+          port: configService.get<string>("REDIS_PORT", "6379"),
         },
-
-      })
-
+      }),
     }),
     NotificationsModule,
     IncidentModule,
-    CommonModule
+    CommonModule,
+    ThrottlerModule.forRoot({
+      throttlers: [
+        {
+          ttl: 60_000,
+          limit: 100,
+        },
+      ],
+    }),
   ],
 
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
 export class AppModule {}

@@ -209,4 +209,26 @@ describe("Authentication E2E tests", () => {
     expect(response.status).toBe(401);
 
   });
+
+  test("should rate limit repeated login attempts", async () => {
+    let rateLimited = false;
+
+    for (let i = 0; i < 15; i++) {
+      const response = await request(app!.getHttpServer())
+        .post("/auth/login")
+        .send({
+          email: `throttle-${randomUUID()}@example.test`,
+          password: "WrongPassword123!",
+        });
+
+      if (response.status === 429) {
+        rateLimited = true;
+        break;
+      }
+
+      expect(response.status).toBe(401);
+    }
+
+    expect(rateLimited).toBe(true);
+  });
 });
