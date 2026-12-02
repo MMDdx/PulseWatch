@@ -27,4 +27,12 @@ export class UserService {
         })
     }
 
+    async findUserById(id: string) {
+      return this.prisma.user.findFirst({
+        where: {
+          id
+        }
+      })
+    }
+
 }

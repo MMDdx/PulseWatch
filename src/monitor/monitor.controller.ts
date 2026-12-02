@@ -5,7 +5,6 @@ import type { AuthUser } from "../auth/types/auth-user.type.js";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard.js";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import {UpdateMonitorDto} from "./dtos/update-monitor.dto.js";
-import { MonitorQueueService } from "./monitor-queue.service.js";
 import {GetChecksQueryDto} from "./dtos/get-checks-query.dto.js";
 import {MonitorStatsQueryDto} from "./dtos/monitor-stats-query.dto.js";
 
@@ -15,7 +14,6 @@ import {MonitorStatsQueryDto} from "./dtos/monitor-stats-query.dto.js";
 export class MonitorController {
   constructor(
     private monitorService: MonitorService,
-    private readonly monitorQueueService: MonitorQueueService,
   ) {}
 
   @Post()
@@ -103,11 +101,6 @@ export class MonitorController {
       user,
       query,
     );
-  }
-
-  @Post("queue-test")
-  async queueTest(@Body('monitorId') monitorId: string) {
-    return this.monitorQueueService.addMonitorCheck(monitorId);
   }
 
   @Get(":monitorId/stats")

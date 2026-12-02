@@ -338,4 +338,127 @@ describe("Organization E2E tests", () => {
 
     expect(response.status).toBe(403);
   });
+
+  test("should allow an OWNER to remove a regular member", async () => {
+    const removableMember = await createAccount("owner-removable");
+
+    await prisma!.organizationMember.create({
+      data: {
+        organizationId,
+        userId: removableMember.id,
+        role: "MEMBER",
+      },
+    });
+
+    const response = await request(app!.getHttpServer())
+      .delete(`/organization/${organizationId}/members/${removableMember.id}`)
+      .set("Authorization", `Bearer ${owner.token}`);
+
+    expect(response.status).toBe(200);
+
+    const membership = await prisma!.organizationMember.findUnique({
+      where: {
+        organizationId_userId: {
+          organizationId,
+          userId: removableMember.id,
+        },
+      },
+    });
+
+    expect(membership).toBeNull();
+  });
+
+  test("should allow an ADMIN to remove a regular member", async () => {
+    const removableMember = await createAccount("admin-removable");
+
+    await prisma!.organizationMember.create({
+      data: {
+        organizationId,
+        userId: removableMember.id,
+        role: "MEMBER",
+      },
+    });
+
+    const response = await request(app!.getHttpServer())
+      .delete(`/organization/${organizationId}/members/${removableMember.id}`)
+      .set("Authorization", `Bearer ${admin.token}`);
+
+    expect(response.status).toBe(200);
+
+    const membership = await prisma!.organizationMember.findUnique({
+      where: {
+        organizationId_userId: {
+          organizationId,
+          userId: removableMember.id,
+        },
+      },
+    });
+
+    expect(membership).toBeNull();
+  });
+
+  test("should prevent an ADMIN from removing another ADMIN", async () => {
+    const anotherAdmin = await createAccount("another-admin");
+
+    await prisma!.organizationMember.create({
+      data: {
+        organizationId,
+        userId: anotherAdmin.id,
+        role: "ADMIN",
+      },
+    });
+
+    const response = await request(app!.getHttpServer())
+      .delete(`/organization/${organizationId}/members/${anotherAdmin.id}`)
+      .set("Authorization", `Bearer ${admin.token}`);
+
+    expect(response.status).toBe(403);
+
+    const membership = await prisma!.organizationMember.findUnique({
+      where: {
+        organizationId_userId: {
+          organizationId,
+          userId: anotherAdmin.id,
+        },
+      },
+    });
+
+    expect(membership?.role).toBe("ADMIN");
+  });
+
+  test("should return 404 when removing a nonexistent member", async () => {
+    const response = await request(app!.getHttpServer())
+      .delete(`/organization/${organizationId}/members/${randomUUID()}`)
+      .set("Authorization", `Bearer ${owner.token}`);
+
+    expect(response.status).toBe(404);
+  });
+
+  test("should prevent the last OWNER from removing themselves", async () => {
+    const ownerCount = await prisma!.organizationMember.count({
+      where: {
+        organizationId,
+        role: "OWNER",
+      },
+    });
+
+    expect(ownerCount).toBe(1);
+
+    const response = await request(app!.getHttpServer())
+      .delete(`/organization/${organizationId}/members/${owner.id}`)
+      .set("Authorization", `Bearer ${owner.token}`);
+
+    expect(response.status).toBe(403);
+
+    const membership = await prisma!.organizationMember.findUnique({
+      where: {
+        organizationId_userId: {
+          organizationId,
+          userId: owner.id,
+        },
+      },
+    });
+
+    expect(membership?.role).toBe("OWNER");
+  });
 });

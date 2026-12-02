@@ -120,27 +120,41 @@ export class OrganizationService {
 
     this.organizationAccessService.assertOrganizationAdmin(membership);
 
-    if (membership.role === "ADMIN") {
-      const targetMembership = await this.prisma.organizationMember.findUnique({
-        where: {
-          organizationId_userId: {
-            organizationId: id,
-            userId: memberId,
-          },
-        },
-      });
-
-      if (!targetMembership) {
-        throw new NotFoundException("Member not found in this organization.");
-      }
-      if (targetMembership.role !== "MEMBER") {
-        throw new ForbiddenException("you cant delete ANOTHER Admin!");
-      }
-    }
-    return await this.prisma.organizationMember.delete({
+    const targetMembership = await this.prisma.organizationMember.findUnique({
       where: {
         organizationId_userId: {
-          organizationId: organization.id,
+          organizationId: id,
+          userId: memberId,
+        },
+      },
+    });
+
+    if (!targetMembership) {
+      throw new NotFoundException("Member not found in this organization.");
+    }
+
+    // Admins can only remove regular members.
+    if (membership.role === "ADMIN" && targetMembership.role !== "MEMBER") {
+      throw new ForbiddenException("Admins can only remove regular members.");
+    }
+
+    // Prevent removing the last organization owner.
+    if (targetMembership.role === "OWNER") {
+      const ownerCount = organization.memberships.filter(
+        (member) => member.role === "OWNER",
+      ).length;
+
+      if (ownerCount <= 1) {
+        throw new ForbiddenException(
+          "Cannot remove the last owner of an organization.",
+        );
+      }
+    }
+
+    return this.prisma.organizationMember.delete({
+      where: {
+        organizationId_userId: {
+          organizationId: id,
           userId: memberId,
         },
       },

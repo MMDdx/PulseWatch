@@ -167,4 +167,46 @@ describe("Authentication E2E tests", () => {
 
     expect(response.status).toBe(401);
   });
+
+
+  test("should reject a JWT belonging to a deleted user", async () => {
+    const email = `deleted-${randomUUID()}@example.test`;
+
+    // Register a user.
+    const registerResponse = await request(app!.getHttpServer())
+      .post("/auth/register")
+      .send({
+        email,
+        password: testPassword,
+        confirmPassword: testPassword,
+      });
+
+    expect(registerResponse.status).toBe(201);
+
+    // Login and obtain an access token.
+    const loginResponse = await request(app!.getHttpServer())
+      .post("/auth/login")
+      .send({
+        email,
+        password: testPassword,
+      });
+
+    expect(loginResponse.status).toBe(201);
+
+    const accessToken = loginResponse.body.accessToken;
+
+    // Delete the user directly from the database.
+    await prisma!.user.delete({
+      where: { email },
+    });
+
+    // The old token should no longer be accepted.
+    const response = await request(app!.getHttpServer())
+      .get("/organization")
+      .set("Authorization", `Bearer ${accessToken}`);
+
+
+    expect(response.status).toBe(401);
+
+  });
 });

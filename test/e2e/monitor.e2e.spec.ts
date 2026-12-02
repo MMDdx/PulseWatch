@@ -515,4 +515,15 @@ describe("Monitor E2E tests", () => {
 
     expect(deletedMonitor).toBeNull();
   });
+
+  test("should not expose the queue-test endpoint", async () => {
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/queue-test`)
+      .set(withAuth(outsiderToken))
+      .send({
+        monitorId: otherMonitorId,
+      });
+
+    expect(response.status).toBe(404);
+  });
 });

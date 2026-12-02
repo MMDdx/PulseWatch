@@ -8,11 +8,6 @@ export class MonitorQueueService {
     @InjectQueue("monitor-checks") private readonly monitorQueue: Queue,
   ) {}
 
-  async addMonitorCheck(monitorId: string) {
-    return this.monitorQueue.add("check-monitor", {
-      monitorId,
-    });
-  }
 
   async monitorScheduleCheck(monitorId: string, intervalSeconds: number) {
     return this.monitorQueue.upsertJobScheduler(
