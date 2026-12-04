@@ -147,19 +147,26 @@ export class RedisThrottlerStorage
     const useTls = configService.get<string>("REDIS_TLS") === "true";
 
     // Enforce secure Redis configuration in production.
+    const isRender = configService.get<string>("RENDER") === "true";
+
     if (environment === "production") {
       if (redisUrl) {
         const parsedUrl = new URL(redisUrl);
 
-        if (parsedUrl.protocol !== "rediss:") {
-          throw new Error(
-            "Production REDIS_URL must use the rediss:// protocol.",
-          );
-        }
+        const hasCredentials =
+          Boolean(parsedUrl.username) && Boolean(parsedUrl.password);
 
-        if (!parsedUrl.password) {
+        const isExternalTls = parsedUrl.protocol === "rediss:";
+
+        const isAuthenticatedRenderInternal =
+          isRender && parsedUrl.protocol === "redis:";
+
+        if (
+          !hasCredentials ||
+          (!isExternalTls && !isAuthenticatedRenderInternal)
+        ) {
           throw new Error(
-            "Production REDIS_URL must include Redis authentication.",
+            "Production Redis must use authenticated TLS or an authenticated Render private-network connection.",
           );
         }
       } else if (!useTls || !redisPassword) {

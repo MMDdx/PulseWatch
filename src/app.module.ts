@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, ServiceUnavailableException } from "@nestjs/common";
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -16,27 +16,65 @@ import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { RedisThrottlerStorage } from "./rate-limiting/redis-throttler-storage.js";
 import { RateLimitStorageModule } from "./rate-limiting/rate-limit-storage.module.js";
+import { isIP } from 'node:net';
 
 @Module({
   imports: [
     AuthModule,
     UserModule,
     ConfigModule.forRoot({
-      envFilePath: [".env"],
       isGlobal: true,
+      envFilePath: process.env.NODE_ENV === "test" ? ".env.test" : ".env",
     }),
     PrismaModule,
     OrganizationModule,
     MonitorModule,
+
     BullModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
-        connection: {
-          host: configService.get<string>("REDIS_HOST", "127.0.0.1"),
-          port: configService.get<string>("REDIS_PORT", "6379"),
-        },
-      }),
+      useFactory: (configService: ConfigService) => {
+        const redisUrl = configService.get<string>("REDIS_URL");
+
+        if (redisUrl) {
+          const url = new URL(redisUrl);
+
+          const database =
+            url.pathname.length > 1 ? Number(url.pathname.slice(1)) : undefined;
+
+          if (database !== undefined && !Number.isInteger(database)) {
+            throw new Error("Invalid Redis database in REDIS_URL");
+          }
+
+          return {
+            connection: {
+              host: url.hostname,
+              port: url.port ? Number(url.port) : 6379,
+              ...(url.username
+                ? { username: decodeURIComponent(url.username) }
+                : {}),
+              ...(url.password
+                ? { password: decodeURIComponent(url.password) }
+                : {}),
+              ...(url.protocol === "rediss:" ? { tls: {} } : {}),
+              ...(database !== undefined ? { db: database } : {}),
+            },
+          };
+        }
+
+        return {
+          connection: {
+            host: configService.get<string>("REDIS_HOST", "127.0.0.1"),
+            port: Number(configService.get<string>("REDIS_PORT", "6379")),
+            username: configService.get<string>("REDIS_USERNAME") || undefined,
+            password: configService.get<string>("REDIS_PASSWORD") || undefined,
+            ...(configService.get<string>("REDIS_TLS") === "true"
+              ? { tls: {} }
+              : {}),
+          },
+        };
+      },
     }),
+
     NotificationsModule,
     IncidentModule,
     CommonModule,
@@ -48,6 +86,22 @@ import { RateLimitStorageModule } from "./rate-limiting/rate-limit-storage.modul
           {
             ttl: 60_000,
             limit: 100,
+
+            getTracker: async (req: Record<string, any>) => {
+              if (process.env.RENDER === "true") {
+                const clientIp = req.headers["cf-connecting-ip"];
+
+                if (typeof clientIp !== "string" || !isIP(clientIp.trim())) {
+                  throw new ServiceUnavailableException(
+                    "Unable to determine client IP.",
+                  );
+                }
+
+                return clientIp.trim();
+              }
+
+              return req.ip ?? "unknown";
+            },
           },
         ],
         storage,
