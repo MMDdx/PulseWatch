@@ -57,13 +57,44 @@ export class OrganizationService {
           },
         },
       },
+
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        createdAt: true,
+        updatedAt: true,
+
+        memberships: {
+          where: {
+            userId: user.id,
+          },
+
+          select: {
+            role: true,
+          },
+
+          take: 1,
+        },
+      },
     });
 
     if (!organization) {
       throw new NotFoundException("Organization not found");
     }
 
-    return organization;
+    const membership = organization.memberships[0];
+
+    if (!membership) {
+      throw new NotFoundException("Organization not found");
+    }
+
+    const { memberships, ...organizationData } = organization;
+
+    return {
+      ...organizationData,
+      currentUserRole: membership.role,
+    };
   }
 
   async addMemberToOrganization(
@@ -159,5 +190,45 @@ export class OrganizationService {
         },
       },
     });
+  }
+
+  async getOrganizationMembers(id: string, user: AuthUser) {
+    // Verify that the organization exists
+    // and the requesting user is a member.
+    await this.organizationAccessService.getOrganizationWithMembership(
+      id,
+      user.id,
+    );
+
+    const memberships = await this.prisma.organizationMember.findMany({
+      where: {
+        organizationId: id,
+      },
+
+      orderBy: {
+        createdAt: "asc",
+      },
+
+      select: {
+        userId: true,
+        role: true,
+        createdAt: true,
+
+        user: {
+          select: {
+            email: true,
+          },
+        },
+      },
+    });
+
+    return {
+      members: memberships.map((membership) => ({
+        userId: membership.userId,
+        email: membership.user.email,
+        role: membership.role,
+        joinedAt: membership.createdAt,
+      })),
+    };
   }
 }

@@ -461,4 +461,77 @@ describe("Organization E2E tests", () => {
 
     expect(membership?.role).toBe("OWNER");
   });
+
+  test("should allow an OWNER to list organization members", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`/organization/${organizationId}/members`)
+      .set("Authorization", `Bearer ${owner.token}`);
+
+    expect(response.status).toBe(200);
+
+    expect(response.body.members).toBeArray();
+
+    const ownerMember = response.body.members.find(
+      (member: { userId: string }) => member.userId === owner.id,
+    );
+
+    const adminMember = response.body.members.find(
+      (member: { userId: string }) => member.userId === admin.id,
+    );
+
+    const regularMember = response.body.members.find(
+      (organizationMember: { userId: string }) =>
+        organizationMember.userId === member.id,
+    );
+
+    expect(ownerMember?.role).toBe("OWNER");
+    expect(adminMember?.role).toBe("ADMIN");
+    expect(regularMember?.role).toBe("MEMBER");
+
+    expect(ownerMember?.email).toBe(owner.email);
+  });
+
+  test("should allow a regular MEMBER to list organization members", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`/organization/${organizationId}/members`)
+      .set("Authorization", `Bearer ${member.token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.members.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("should prevent non-members from listing organization members", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`/organization/${organizationId}/members`)
+      .set("Authorization", `Bearer ${outsider.token}`);
+
+    expect(response.status).toBe(403);
+  });
+
+  test("should return OWNER as the current user's organization role", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`/organization/${organizationId}`)
+      .set("Authorization", `Bearer ${owner.token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.currentUserRole).toBe("OWNER");
+  });
+
+  test("should return ADMIN as the current user's organization role", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`/organization/${organizationId}`)
+      .set("Authorization", `Bearer ${admin.token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.currentUserRole).toBe("ADMIN");
+  });
+
+  test("should return MEMBER as the current user's organization role", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`/organization/${organizationId}`)
+      .set("Authorization", `Bearer ${member.token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.currentUserRole).toBe("MEMBER");
+  });
 });

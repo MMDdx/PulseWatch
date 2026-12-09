@@ -42,4 +42,11 @@ export class OrganizationController {
     return this.OrganizationService.deleteMemberFromOrganization(id, memberId, user);
   }
 
+  @Get("/:id/members")
+  getOrganizationMembers(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.OrganizationService.getOrganizationMembers(id, user);
+  }
 }
