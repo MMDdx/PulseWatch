@@ -8,7 +8,6 @@ export class MonitorQueueService {
     @InjectQueue("monitor-checks") private readonly monitorQueue: Queue,
   ) {}
 
-
   async monitorScheduleCheck(monitorId: string, intervalSeconds: number) {
     return this.monitorQueue.upsertJobScheduler(
       `monitor-${monitorId}`,
@@ -37,5 +36,25 @@ export class MonitorQueueService {
     console.log(`Scheduler removal result: ${removed}`);
 
     return removed;
+  }
+
+  async enqueueManualCheck(monitorId: string) {
+    return this.monitorQueue.add(
+      "check-monitor",
+      { monitorId },
+      {
+        jobId: `manual-${monitorId}-${Date.now()}`,
+
+        attempts: 3,
+
+        backoff: {
+          type: "exponential",
+          delay: 1000,
+        },
+
+        removeOnComplete: true,
+        removeOnFail: 100,
+      },
+    );
   }
 }

@@ -6,15 +6,13 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard.js";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import {UpdateMonitorDto} from "./dtos/update-monitor.dto.js";
 import {GetChecksQueryDto} from "./dtos/get-checks-query.dto.js";
-import {MonitorStatsQueryDto} from "./dtos/monitor-stats-query.dto.js";
-
+import { MonitorStatsQueryDto } from "./dtos/monitor-stats-query.dto.js";
+import { HttpCode, HttpStatus } from "@nestjs/common";
 
 @Controller("organizations/:organizationId/monitors")
 @UseGuards(JwtAuthGuard)
 export class MonitorController {
-  constructor(
-    private monitorService: MonitorService,
-  ) {}
+  constructor(private monitorService: MonitorService) {}
 
   @Post()
   createMonitor(
@@ -104,8 +102,28 @@ export class MonitorController {
   }
 
   @Get(":monitorId/stats")
-  getMonitorChecksStats(@Param("organizationId") organizationId: string,@Param("monitorId") monitorId: string, @Query() period: MonitorStatsQueryDto,@CurrentUser() user: AuthUser) {
-    return this.monitorService.getMonitorChecksStats(organizationId, monitorId, period, user);
+  getMonitorChecksStats(
+    @Param("organizationId") organizationId: string,
+    @Param("monitorId") monitorId: string,
+    @Query() period: MonitorStatsQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.monitorService.getMonitorChecksStats(
+      organizationId,
+      monitorId,
+      period,
+      user,
+    );
+  }
+
+  @Post("/:monitorId/check")
+  @HttpCode(HttpStatus.ACCEPTED)
+  runCheck(
+    @Param("organizationId") organizationId: string,
+    @Param("monitorId") monitorId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.monitorService.runCheck(organizationId, monitorId, user);
   }
 }
 

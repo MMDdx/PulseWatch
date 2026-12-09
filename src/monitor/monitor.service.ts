@@ -1,4 +1,9 @@
-import {ForbiddenException, Injectable, NotFoundException} from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CreateMonitorDto } from "./dtos/create-monitor.dto.js";
 import { AuthUser } from "../auth/types/auth-user.type.js";
@@ -14,8 +19,7 @@ import { OrganizationAccessService } from "../common/organization-access.service
 export class MonitorService {
   constructor(
     private readonly prisma: PrismaService,
-    private monitorCheckService: MonitorCheckService,
-    private monitorCheckerService: MonitorCheckerService,
+
     private monitorQueueService: MonitorQueueService,
     private organizationAccessService: OrganizationAccessService,
   ) {}
@@ -224,23 +228,29 @@ export class MonitorService {
         id: monitorId,
         organizationId,
       },
+      select: {
+        id: true,
+        status: true,
+      },
     });
 
     if (!monitor) {
       throw new NotFoundException("Monitor not found.");
     }
 
-    const result = await this.monitorCheckerService.check(monitor);
+    if (monitor.status !== "ACTIVE") {
+      throw new ConflictException(
+        "Cannot run a manual check for a paused monitor. Resume it first.",
+      );
+    }
 
-    return this.prisma.monitorCheck.create({
-      data: {
-        monitorId: monitor.id,
-        status: result.status,
-        statusCode: result.statusCode,
-        responseTime: result.responseTime,
-        errorMessage: result.errorMessage,
-      },
-    });
+    const job = await this.monitorQueueService.enqueueManualCheck(monitorId);
+
+    return {
+      message: "Manual check queued successfully.",
+      monitorId,
+      jobId: job.id?.toString() ?? null,
+    };
   }
 
   async getChecks(

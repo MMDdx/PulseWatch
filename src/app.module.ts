@@ -20,6 +20,7 @@ import { isIP } from 'node:net';
 import { MonitorQueueModule } from './monitor/monitor-queue.module.js';
 import { createBullConnectionOptions } from './queue/bullmq-connection-options.js';
 import { MonitorWorkerModule } from "./monitor/monitor-worker.module.js";
+import { DashboardModule } from './dashboard/dashboard.module.js';
 
 @Module({
   imports: [
@@ -72,6 +73,7 @@ import { MonitorWorkerModule } from "./monitor/monitor-worker.module.js";
     }),
     MonitorQueueModule,
     MonitorWorkerModule,
+    DashboardModule,
   ],
 
   controllers: [AppController],
