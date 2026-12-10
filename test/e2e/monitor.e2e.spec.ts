@@ -526,4 +526,130 @@ describe("Monitor E2E tests", () => {
 
     expect(response.status).toBe(404);
   });
+
+  test("member should be able to read monitor time-series data", async () => {
+    const timeseriesMonitor = await prisma!.monitor.create({
+      data: {
+        organizationId,
+        name: "Timeseries Test API",
+        url: "https://example.com/timeseries",
+        status: "ACTIVE",
+      },
+    });
+
+    const now = Date.now();
+
+    await prisma!.monitorCheck.createMany({
+      data: [
+        {
+          monitorId: timeseriesMonitor.id,
+          status: "SUCCESS",
+          statusCode: 200,
+          responseTime: 100,
+          checkedAt: new Date(now - 20 * 60 * 1000),
+        },
+        {
+          monitorId: timeseriesMonitor.id,
+          status: "SUCCESS",
+          statusCode: 200,
+          responseTime: 200,
+          checkedAt: new Date(now - 15 * 60 * 1000),
+        },
+        {
+          monitorId: timeseriesMonitor.id,
+          status: "FAILURE",
+          statusCode: 500,
+          responseTime: 300,
+          checkedAt: new Date(now - 10 * 60 * 1000),
+        },
+        {
+          monitorId: timeseriesMonitor.id,
+          status: "TIMEOUT",
+          responseTime: 400,
+          checkedAt: new Date(now - 5 * 60 * 1000),
+        },
+      ],
+    });
+
+    const response = await request(app!.getHttpServer())
+      .get(`${basePath()}/${timeseriesMonitor.id}/timeseries`)
+      .query({ period: "1h" })
+      .set(withAuth(memberToken));
+
+    expect(response.status).toBe(200);
+
+    expect(response.body).toMatchObject({
+      period: "1h",
+      bucketSeconds: 60,
+    });
+
+    expect(response.body.points.length).toBeGreaterThan(0);
+
+    const totalChecks = response.body.points.reduce(
+      (sum: number, point: { checks: number }) => sum + point.checks,
+      0,
+    );
+
+    const totalFailures = response.body.points.reduce(
+      (sum: number, point: { failed: number }) => sum + point.failed,
+      0,
+    );
+
+    expect(totalChecks).toBe(4);
+    expect(totalFailures).toBe(2);
+
+    expect(
+      response.body.points.some(
+        (point: { averageResponseTime: number | null }) =>
+          point.averageResponseTime === 100 ||
+          point.averageResponseTime === 200,
+      ),
+    ).toBe(true);
+  });
+
+  test("should return the correct bucket size for each period", async () => {
+    // Create a dedicated monitor for this test.
+    const testMonitor = await prisma!.monitor.create({
+      data: {
+        organizationId,
+        name: "Timeseries Bucket Test API",
+        url: "https://example.com/timeseries-bucket",
+        status: "ACTIVE",
+      },
+    });
+
+    const periods = [
+      { period: "1h", bucketSeconds: 60 },
+      { period: "24h", bucketSeconds: 900 },
+      { period: "7d", bucketSeconds: 7200 },
+    ] as const;
+
+    for (const item of periods) {
+      const response = await request(app!.getHttpServer())
+        .get(`${basePath()}/${testMonitor.id}/timeseries`)
+        .query({ period: item.period })
+        .set(withAuth(memberToken));
+
+      expect(response.status).toBe(200);
+      expect(response.body.period).toBe(item.period);
+      expect(response.body.bucketSeconds).toBe(item.bucketSeconds);
+    }
+  });
+
+  test("should reject an invalid time-series period", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`${monitorPath()}/timeseries`)
+      .query({ period: "30d" })
+      .set(withAuth(memberToken));
+
+    expect(response.status).toBe(400);
+  });
+  test("should prevent access to another organization's monitor time-series", async () => {
+    const response = await request(app!.getHttpServer())
+      .get(`${basePath()}/${otherMonitorId}/timeseries`)
+      .query({ period: "24h" })
+      .set(withAuth(ownerToken));
+
+    expect(response.status).toBe(404);
+  });
 });

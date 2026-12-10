@@ -125,5 +125,20 @@ export class MonitorController {
   ) {
     return this.monitorService.runCheck(organizationId, monitorId, user);
   }
+
+  @Get(":monitorId/timeseries")
+  getMonitorTimeSeries(
+    @Param("organizationId") organizationId: string,
+    @Param("monitorId") monitorId: string,
+    @Query() query: MonitorStatsQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.monitorService.getMonitorTimeSeries(
+      organizationId,
+      monitorId,
+      query,
+      user,
+    );
+  }
 }
 

@@ -316,20 +316,7 @@ export class MonitorService {
     await this.assertMonitorBelongsToOrganization(organizationId, monitorId);
 
     const endDate = new Date();
-    const startDate = new Date(endDate);
-
-    switch (query.period) {
-      case "1h":
-        startDate.setHours(startDate.getHours() - 1);
-        break;
-      case "7d":
-        startDate.setDate(startDate.getDate() - 7);
-        break;
-      case "24h":
-      default:
-        startDate.setHours(startDate.getHours() - 24);
-        break;
-    }
+    const startDate = this.getPeriodStartDate(endDate, query.period);
 
     const [stats] = await this.prisma.$queryRaw<
       {
@@ -388,5 +375,92 @@ export class MonitorService {
     if (!monitor) {
       throw new NotFoundException("Monitor not found.");
     }
+  }
+
+  async getMonitorTimeSeries(
+    organizationId: string,
+    monitorId: string,
+    query: MonitorStatsQueryDto,
+    user: AuthUser,
+  ) {
+    // Verify organization membership.
+    await this.organizationAccessService.getOrganizationWithMembership(
+      organizationId,
+      user.id,
+    );
+
+    // Ensure the monitor belongs to this organization.
+    await this.assertMonitorBelongsToOrganization(organizationId, monitorId);
+
+    const endDate = new Date();
+    const startDate = this.getPeriodStartDate(endDate, query.period);
+
+    const bucketSecondsByPeriod: Record<
+      MonitorStatsQueryDto["period"],
+      number
+    > = {
+      "1h": 60,
+      "24h": 900,
+      "7d": 7200,
+    };
+
+    const bucketSeconds = bucketSecondsByPeriod[query.period];
+
+    const points = await this.prisma.$queryRaw<
+      {
+        bucket: Date;
+        averageResponseTime: number | null;
+        failed: number;
+        checks: number;
+      }[]
+    >`
+      SELECT
+        date_bin(
+          (${bucketSeconds} * INTERVAL '1 second'),
+          "checkedAt",
+          TIMESTAMP '2000-01-01 00:00:00'
+        ) AS "bucket",
+
+        AVG("responseTime") FILTER (
+          WHERE status = 'SUCCESS'
+        )::float8 AS "averageResponseTime",
+
+        COUNT(*) FILTER (
+          WHERE status IN ('FAILURE', 'TIMEOUT')
+        )::int AS "failed",
+
+        COUNT(*)::int AS "checks"
+
+      FROM "MonitorCheck"
+
+      WHERE "monitorId" = ${monitorId}
+        AND "checkedAt" >= ${startDate}
+        AND "checkedAt" < ${endDate}
+
+      GROUP BY "bucket"
+      ORDER BY "bucket" ASC
+    `;
+
+    return {
+      period: query.period,
+      bucketSeconds,
+      points: points.map((point) => ({
+        ...point,
+        bucket: point.bucket.toISOString(),
+      })),
+    };
+  }
+
+  private getPeriodStartDate(
+    endDate: Date,
+    period: MonitorStatsQueryDto["period"],
+  ): Date {
+    const durations: Record<MonitorStatsQueryDto["period"], number> = {
+      "1h": 60 * 60 * 1000,
+      "24h": 24 * 60 * 60 * 1000,
+      "7d": 7 * 24 * 60 * 60 * 1000,
+    };
+
+    return new Date(endDate.getTime() - durations[period]);
   }
 }
