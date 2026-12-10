@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  UseGuards,
+  HttpStatus,
+  HttpCode
+} from "@nestjs/common";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import type { AuthUser } from "../auth/types/auth-user.type.js";
@@ -46,8 +55,17 @@ export class IncidentController {
     );
   }
 
-  @Post(":organizationId/:incidentId/acknowledge")
-  acknowledgeIncident(@Param("organizationId") organizationId: string, @Param("incidentId") incidentId: string,@CurrentUser() currentUser: AuthUser) {
-    return this.incidentService.acknowledgeIncident(organizationId, incidentId, currentUser);
+  @Post("/:organizationId/:incidentId/acknowledge")
+  @HttpCode(HttpStatus.OK)
+  acknowledgeIncident(
+    @Param("organizationId") organizationId: string,
+    @Param("incidentId") incidentId: string,
+    @CurrentUser() currentUser: AuthUser,
+  ) {
+    return this.incidentService.acknowledgeIncident(
+      organizationId,
+      incidentId,
+      currentUser,
+    );
   }
 }

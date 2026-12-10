@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import type { AuthUser } from "../auth/types/auth-user.type.js";
 import { CreateIncidentDto } from "./dtos/create-incident.dto.js";
@@ -99,6 +103,21 @@ export class IncidentService {
           },
         },
       },
+      include: {
+        monitor: {
+          select: {
+            id: true,
+            name: true,
+            url: true,
+          },
+        },
+        acknowledgedBy: {
+          select: {
+            id: true,
+            email: true,
+          },
+        },
+      },
     });
 
     if (!incident) {
@@ -145,22 +164,74 @@ export class IncidentService {
     });
   }
 
-  async acknowledgeIncident(organizationId: string, incidentId: string, currentUser: AuthUser) {
-    await this.organizationAccessService.getOrganizationWithMembership(organizationId, currentUser.id);
-    const incident = await this.prisma.incident.findFirst({
+  async acknowledgeIncident(
+    organizationId: string,
+    incidentId: string,
+    currentUser: AuthUser,
+  ) {
+    // Verify organization membership.
+    await this.organizationAccessService.getOrganizationWithMembership(
+      organizationId,
+      currentUser.id,
+    );
+
+    // Scope the incident to the requested organization.
+    const incidentWhere = {
+      id: incidentId,
+      monitor: {
+        is: {
+          organizationId,
+        },
+      },
+    };
+
+    // Only update an OPEN incident.
+    const result = await this.prisma.incident.updateMany({
       where: {
-        id: incidentId,
-      }
-    })
+        ...incidentWhere,
+        status: IncidentStatus.OPEN,
+      },
+      data: {
+        status: IncidentStatus.ACKNOWLEDGED,
+        acknowledgedAt: new Date(),
+        acknowledgedById: currentUser.id,
+      },
+    });
+
+    // Retrieve the incident, including its acknowledging user.
+    const incident = await this.prisma.incident.findFirst({
+      where: incidentWhere,
+      include: {
+        acknowledgedBy: {
+          select: {
+            id: true,
+            email: true,
+          },
+        },
+        monitor: {
+          select: {
+            id: true,
+            name: true,
+            url: true,
+          },
+        },
+      },
+    });
+
     if (!incident) {
       throw new NotFoundException("Incident not found.");
     }
-    return this.prisma.incident.update({
-      where:{
-        id: incidentId
-      }, data:{
-        status: "ACKNOWLEDGED"
+
+    // If another request already acknowledged it,
+    // return the existing acknowledgment without overwriting it.
+    if (result.count === 0) {
+      if (incident.status === IncidentStatus.ACKNOWLEDGED) {
+        return incident;
       }
-    })
+
+      throw new ConflictException("Only open incidents can be acknowledged.");
+    }
+
+    return incident;
   }
 }
