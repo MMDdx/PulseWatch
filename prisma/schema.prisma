@@ -41,7 +41,8 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  memberships OrganizationMember[]
+  memberships           OrganizationMember[]
+  acknowledgedIncidents Incident[]           @relation("IncidentAcknowledgedBy")
 }
 
 model Organization {
@@ -126,13 +127,19 @@ model Incident {
   startedAt  DateTime  @default(now())
   resolvedAt DateTime?
 
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   monitor Monitor @relation(fields: [monitorId], references: [id], onDelete: Cascade)
 
+  acknowledgedBy User? @relation("IncidentAcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+
   @@index([monitorId, status])
   @@index([startedAt])
+  @@index([acknowledgedById])
 }
 
 enum CheckStatus {

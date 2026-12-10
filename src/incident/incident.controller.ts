@@ -45,4 +45,9 @@ export class IncidentController {
       currentUser,
     );
   }
+
+  @Post(":organizationId/:incidentId/acknowledge")
+  acknowledgeIncident(@Param("organizationId") organizationId: string, @Param("incidentId") incidentId: string,@CurrentUser() currentUser: AuthUser) {
+    return this.incidentService.acknowledgeIncident(organizationId, incidentId, currentUser);
+  }
 }

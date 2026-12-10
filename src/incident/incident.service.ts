@@ -144,4 +144,23 @@ export class IncidentService {
       },
     });
   }
+
+  async acknowledgeIncident(organizationId: string, incidentId: string, currentUser: AuthUser) {
+    await this.organizationAccessService.getOrganizationWithMembership(organizationId, currentUser.id);
+    const incident = await this.prisma.incident.findFirst({
+      where: {
+        id: incidentId,
+      }
+    })
+    if (!incident) {
+      throw new NotFoundException("Incident not found.");
+    }
+    return this.prisma.incident.update({
+      where:{
+        id: incidentId
+      }, data:{
+        status: "ACKNOWLEDGED"
+      }
+    })
+  }
 }
