@@ -1,23 +1,36 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
-  UnauthorizedException
-} from '@nestjs/common';
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from "@nestjs/common";
 import  {PrismaService} from '../prisma/prisma.service.js';
 import { createOrganizationDto } from "./dtos/create-organization.dto.js";
 import { AuthUser } from "../auth/types/auth-user.type.js";
 import slugify from "slugify";
 import {AddMemberToOrganizationDto} from "./dtos/add-member.dto.js";
-import { OrganizationMember, Prisma } from "../generated/prisma/client.js";
+import {
+  InvitationStatus,
+  OrganizationMember,
+  OrganizationRole,
+  Prisma,
+} from "../generated/prisma/client.js";
 import { OrganizationAccessService } from "../common/organization-access.service.js";
+import { NotificationsService } from "../notifications/notifications.service.js";
+import { CreateOrganizationInvitationDto } from "./dtos/invitation.dto.js";
+import { createHash, randomBytes } from "crypto";
+import { ConfigService } from "@nestjs/config";
 
 @Injectable()
 export class OrganizationService {
   constructor(
     private readonly prisma: PrismaService,
     private organizationAccessService: OrganizationAccessService,
+    private readonly notificationsService: NotificationsService,
+    private readonly configService: ConfigService,
   ) {}
 
   async createOrganization(dto: createOrganizationDto, user: AuthUser) {
@@ -229,6 +242,187 @@ export class OrganizationService {
         role: membership.role,
         joinedAt: membership.createdAt,
       })),
+    };
+  }
+
+  async sendInvitation(
+    id: string,
+    invitationBodyDto: CreateOrganizationInvitationDto,
+    user: AuthUser,
+  ) {
+    const { membership, organization } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        id,
+        user.id,
+      );
+    this.organizationAccessService.assertOrganizationAdmin(membership);
+
+    if (invitationBodyDto.role === OrganizationRole.OWNER) {
+      throw new BadRequestException(
+        "OWNER role cannot be assigned through an invitation.",
+      );
+    }
+
+    // Admins can only invite regular members.
+    if (
+      membership.role === OrganizationRole.ADMIN &&
+      invitationBodyDto.role !== OrganizationRole.MEMBER
+    ) {
+      throw new ForbiddenException(
+        "Admins can only invite users with the MEMBER role.",
+      );
+    }
+
+    const email = invitationBodyDto.email.trim().toLowerCase();
+
+    // 3. Check whether the user is already a member.
+    const existingUser = await this.prisma.user.findFirst({
+      where: {
+        email: {
+          equals: email,
+          mode: "insensitive",
+        },
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (existingUser) {
+      const existingMembership =
+        await this.prisma.organizationMember.findUnique({
+          where: {
+            organizationId_userId: {
+              organizationId: organization.id,
+              userId: existingUser.id,
+            },
+          },
+        });
+
+      if (existingMembership) {
+        throw new ConflictException(
+          "This user is already a member of the organization.",
+        );
+      }
+    }
+
+    // 4. Check for an existing invitation.
+    const existingInvitation =
+      await this.prisma.organizationInvitation.findUnique({
+        where: {
+          organizationId_email: {
+            organizationId: organization.id,
+            email,
+          },
+        },
+      });
+
+    const now = new Date();
+
+    // Don't create another active invitation.
+    if (
+      existingInvitation?.status === InvitationStatus.PENDING &&
+      existingInvitation.expiresAt > now
+    ) {
+      throw new ConflictException(
+        "An active invitation already exists for this email.",
+      );
+    }
+
+    // 5. Generate a secure invitation token.
+    const rawToken = randomBytes(32).toString("base64url");
+
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+
+    // 6. Get frontend URL.
+    const frontendUrl = this.configService
+      .getOrThrow<string>("FRONTEND_URL")
+      .replace(/\/+$/, "");
+
+    const invitationUrl = new URL("/accept-invitation", `${frontendUrl}/`);
+
+    invitationUrl.searchParams.set("token", rawToken);
+
+    // 7. Create a new invitation or reissue an expired/revoked one.
+    const invitation = existingInvitation
+      ? await this.prisma.organizationInvitation.update({
+          where: {
+            id: existingInvitation.id,
+          },
+          data: {
+            email,
+            role: invitationBodyDto.role,
+            status: InvitationStatus.PENDING,
+            tokenHash,
+            invitedById: user.id,
+            expiresAt,
+            acceptedAt: null,
+            revokedAt: null,
+          },
+        })
+      : await this.prisma.organizationInvitation.create({
+          data: {
+            organizationId: organization.id,
+            email,
+            role: invitationBodyDto.role,
+            status: InvitationStatus.PENDING,
+            tokenHash,
+            invitedById: user.id,
+            expiresAt,
+          },
+        });
+
+    // 8. Send invitation email.
+    const subject = `You're invited to join ${organization.name} on Pulsewatch`;
+
+    const message = `
+Hello,
+
+${user.email} has invited you to join "${organization.name}" on Pulsewatch.
+
+Your assigned organization role will be: ${invitationBodyDto.role}
+
+Accept your invitation using the following link:
+
+${invitationUrl.toString()}
+
+This invitation expires on ${expiresAt.toISOString()}.
+
+If you weren't expecting this invitation, you can safely ignore this email.
+
+Pulsewatch
+Know when your APIs stop beating.
+  `.trim();
+
+    try {
+      await this.notificationsService.sendEmail(email, subject, message);
+    } catch (error) {
+      // Don't leave an unusable pending invitation behind.
+      await this.prisma.organizationInvitation.update({
+        where: {
+          id: invitation.id,
+        },
+        data: {
+          status: InvitationStatus.REVOKED,
+          revokedAt: new Date(),
+        },
+      });
+
+      throw new ServiceUnavailableException(
+        "Unable to send the invitation email. Please try again.",
+      );
+    }
+
+    // Never expose the raw invitation token in the API response.
+    return {
+      id: invitation.id,
+      email: invitation.email,
+      role: invitation.role,
+      status: invitation.status,
+      expiresAt: invitation.expiresAt,
+      createdAt: invitation.createdAt,
     };
   }
 }

@@ -32,6 +32,12 @@ enum MonitorStatus {
   PAUSED
 }
 
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
@@ -42,7 +48,8 @@ model User {
   updatedAt DateTime @updatedAt
 
   memberships           OrganizationMember[]
-  acknowledgedIncidents Incident[]           @relation("IncidentAcknowledgedBy")
+  acknowledgedIncidents Incident[]               @relation("IncidentAcknowledgedBy")
+  sentInvitations       OrganizationInvitation[] @relation("OrganizationInvitationInvitedBy")
 }
 
 model Organization {
@@ -55,6 +62,7 @@ model Organization {
 
   memberships OrganizationMember[]
   monitors    Monitor[]
+  invitations OrganizationInvitation[]
 }
 
 model OrganizationMember {
@@ -140,6 +148,35 @@ model Incident {
   @@index([monitorId, status])
   @@index([startedAt])
   @@index([acknowledgedById])
+}
+
+model OrganizationInvitation {
+  id             String           @id @default(uuid())
+  organizationId String
+  email          String
+  role           OrganizationRole @default(MEMBER)
+  status         InvitationStatus @default(PENDING)
+
+  tokenHash String @unique
+
+  invitedById String?
+
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  revokedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  invitedBy User? @relation("OrganizationInvitationInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, email])
+  @@index([email])
+  @@index([expiresAt])
+  @@index([invitedById])
+  @@index([organizationId, status])
 }
 
 enum CheckStatus {

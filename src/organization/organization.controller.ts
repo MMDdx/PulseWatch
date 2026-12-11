@@ -5,6 +5,7 @@ import { createOrganizationDto } from "./dtos/create-organization.dto.js";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import type { AuthUser } from "../auth/types/auth-user.type.js";
 import {AddMemberToOrganizationDto} from "./dtos/add-member.dto.js";
+import { CreateOrganizationInvitationDto } from "./dtos/invitation.dto.js";
 
 @Controller("organization")
 @UseGuards(JwtAuthGuard)
@@ -32,14 +33,30 @@ export class OrganizationController {
     return this.OrganizationService.getOrganizationById(id, user);
   }
 
-  @Post('/:id/members')
-  addMemberToOrganization(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() addMemberDto: AddMemberToOrganizationDto) {
-    return this.OrganizationService.addMemberToOrganization(id, addMemberDto,user);
+  @Post("/:id/members")
+  addMemberToOrganization(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthUser,
+    @Body() addMemberDto: AddMemberToOrganizationDto,
+  ) {
+    return this.OrganizationService.addMemberToOrganization(
+      id,
+      addMemberDto,
+      user,
+    );
   }
 
-  @Delete('/:id/members/:memberId')
-  deleteMemberFromOrganization(@Param("memberId") memberId: string, @Param('id') id: string,@CurrentUser() user: AuthUser) {
-    return this.OrganizationService.deleteMemberFromOrganization(id, memberId, user);
+  @Delete("/:id/members/:memberId")
+  deleteMemberFromOrganization(
+    @Param("memberId") memberId: string,
+    @Param("id") id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.OrganizationService.deleteMemberFromOrganization(
+      id,
+      memberId,
+      user,
+    );
   }
 
   @Get("/:id/members")
@@ -48,5 +65,14 @@ export class OrganizationController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.OrganizationService.getOrganizationMembers(id, user);
+  }
+
+  @Post("/:id/invintations")
+  sendInvitation(
+    @Param("id") id: string,
+    @Body() invitationBodyDto: CreateOrganizationInvitationDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.OrganizationService.sendInvitation(id, invitationBodyDto, user);
   }
 }
