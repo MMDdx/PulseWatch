@@ -75,14 +75,16 @@ describe("IncidentService", () => {
 
   it("should not create a duplicate unresolved incident", async () => {
     const existingIncident = {
-      id: "incident-existing",
-      monitorId: "monitor-1",
-      title: "Existing incident",
-      status: IncidentStatus.OPEN,
-      startedAt: new Date("2026-11-20T10:00:00Z"),
+      id: "incident-id",
+      monitorId: "monitor-id",
+      title: "Test incident",
+      status: "OPEN" as const,
+      startedAt: new Date(),
       resolvedAt: null,
-      createdAt: new Date("2026-11-20T10:00:00Z"),
-      updatedAt: new Date("2026-11-20T10:00:00Z"),
+      acknowledgedAt: null,
+      acknowledgedById: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     };
 
     const h = createHarness(existingIncident);

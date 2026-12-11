@@ -29,6 +29,14 @@ describe("Incident E2E tests", () => {
   let memberToken = "";
   let outsiderToken = "";
 
+  let ownerId = "";
+  let adminId = "";
+  let memberId = "";
+
+  let ownerEmail = "";
+  let adminEmail = "";
+  let memberEmail = "";
+
   const userIds: string[] = [];
   const organizationIds: string[] = [];
   const incidentIds: string[] = [];
@@ -41,6 +49,20 @@ describe("Incident E2E tests", () => {
     Authorization: `Bearer ${token}`,
   });
 
+  const createOpenIncident = async (title: string) => {
+    const incident = await prisma!.incident.create({
+      data: {
+        monitorId,
+        title,
+        status: "OPEN",
+        startedAt: new Date(),
+      },
+    });
+
+    incidentIds.push(incident.id);
+
+    return incident;
+  };
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -91,6 +113,14 @@ describe("Incident E2E tests", () => {
     const member = await createTestUser("incident-member");
     const outsider = await createTestUser("incident-outsider");
 
+    ownerId = owner.id;
+    adminId = admin.id;
+    memberId = member.id;
+
+    ownerEmail = owner.email;
+    adminEmail = admin.email;
+    memberEmail = member.email;
+
     const organization = await prisma!.organization.create({
       data: {
         name: "Incident E2E Organization",
@@ -125,6 +155,7 @@ describe("Incident E2E tests", () => {
       sub: owner.id,
       email: owner.email,
     });
+
 
     adminToken = await jwtService.signAsync({
       sub: admin.id,
@@ -399,5 +430,149 @@ describe("Incident E2E tests", () => {
       .set(withAuth(ownerToken));
 
     expect(response.status).toBe(404);
+  });
+  test("should reject acknowledgment without JWT", async () => {
+    const response = await request(app!.getHttpServer()).post(
+      `${basePath()}/${incidentId}/acknowledge`,
+    );
+
+    expect(response.status).toBe(401);
+  });
+
+  test("owner should be able to acknowledge an incident", async () => {
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/${incidentId}/acknowledge`)
+      .set(withAuth(ownerToken));
+
+    expect(response.status).toBe(200);
+
+    expect(response.body.status).toBe("ACKNOWLEDGED");
+    expect(response.body.acknowledgedById).toBe(ownerId);
+    expect(response.body.acknowledgedBy.email).toBe(ownerEmail);
+
+    expect(response.body.acknowledgedAt).toBeDefined();
+    expect(Date.parse(response.body.acknowledgedAt)).not.toBeNaN();
+  });
+  test("admin should be able to acknowledge an incident", async () => {
+    const incident = await createOpenIncident("Admin acknowledgment test");
+
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/${incident.id}/acknowledge`)
+      .set(withAuth(adminToken));
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe("ACKNOWLEDGED");
+    expect(response.body.acknowledgedById).toBe(adminId);
+    expect(response.body.acknowledgedBy.email).toBe(adminEmail);
+  });
+
+  test("non-member should not be able to acknowledge an incident", async () => {
+    const incident = await createOpenIncident(
+      "Unauthorized acknowledgment test",
+    );
+
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/${incident.id}/acknowledge`)
+      .set(withAuth(outsiderToken));
+
+    expect(response.status).toBe(403);
+
+    const unchangedIncident = await prisma!.incident.findUnique({
+      where: { id: incident.id },
+    });
+
+    expect(unchangedIncident?.status).toBe("OPEN");
+  });
+
+  test("should return 404 when acknowledging another organization's incident", async () => {
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/${otherIncidentId}/acknowledge`)
+      .set(withAuth(ownerToken));
+
+    expect(response.status).toBe(404);
+  });
+
+  test("should return 404 when acknowledging a nonexistent incident", async () => {
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/${randomUUID()}/acknowledge`)
+      .set(withAuth(ownerToken));
+
+    expect(response.status).toBe(404);
+  });
+
+  test("should preserve original acknowledgment when acknowledged again", async () => {
+    const incident = await createOpenIncident("Repeated acknowledgment test");
+
+    const firstResponse = await request(app!.getHttpServer())
+      .post(`${basePath()}/${incident.id}/acknowledge`)
+      .set(withAuth(ownerToken));
+
+    expect(firstResponse.status).toBe(200);
+
+    const originalAcknowledgedAt = firstResponse.body.acknowledgedAt;
+
+    const secondResponse = await request(app!.getHttpServer())
+      .post(`${basePath()}/${incident.id}/acknowledge`)
+      .set(withAuth(adminToken));
+
+    expect(secondResponse.status).toBe(200);
+
+    expect(secondResponse.body.status).toBe("ACKNOWLEDGED");
+    expect(secondResponse.body.acknowledgedById).toBe(ownerId);
+    expect(secondResponse.body.acknowledgedBy.email).toBe(ownerEmail);
+    expect(secondResponse.body.acknowledgedAt).toBe(originalAcknowledgedAt);
+  });
+
+
+  test("should not allow acknowledging a resolved incident", async () => {
+    const incident = await prisma!.incident.create({
+      data: {
+        monitorId,
+        title: "Resolved incident test",
+        status: "RESOLVED",
+        resolvedAt: new Date(),
+      },
+    });
+
+    incidentIds.push(incident.id);
+
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/${incident.id}/acknowledge`)
+      .set(withAuth(ownerToken));
+
+    expect(response.status).toBe(409);
+  });
+  test("should include acknowledgment information in incident responses", async () => {
+    const detailResponse = await request(app!.getHttpServer())
+      .get(`${basePath()}/${incidentId}`)
+      .set(withAuth(ownerToken));
+
+    expect(detailResponse.status).toBe(200);
+    expect(detailResponse.body.acknowledgedById).toBe(ownerId);
+    expect(detailResponse.body.acknowledgedBy.email).toBe(ownerEmail);
+
+    const listResponse = await request(app!.getHttpServer())
+      .get(basePath())
+      .set(withAuth(ownerToken));
+
+    expect(listResponse.status).toBe(200);
+
+    const incident = listResponse.body.find(
+      (item: { id: string }) => item.id === incidentId,
+    );
+
+    expect(incident.acknowledgedBy.email).toBe(ownerEmail);
+  });
+  test("regular member should be able to acknowledge an incident", async () => {
+    const incident = await createOpenIncident("Member acknowledgment test");
+
+    const response = await request(app!.getHttpServer())
+      .post(`${basePath()}/${incident.id}/acknowledge`)
+      .set(withAuth(memberToken));
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe("ACKNOWLEDGED");
+    expect(response.body.acknowledgedById).toBe(memberId);
+    expect(response.body.acknowledgedBy.email).toBe(memberEmail);
   });
 });

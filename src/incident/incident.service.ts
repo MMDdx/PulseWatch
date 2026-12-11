@@ -38,6 +38,12 @@ export class IncidentService {
             url: true,
           },
         },
+        acknowledgedBy: {
+          select: {
+            id: true,
+            email: true,
+          },
+        },
       },
 
       orderBy: {
