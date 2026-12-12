@@ -425,4 +425,297 @@ Know when your APIs stop beating.
       createdAt: invitation.createdAt,
     };
   }
+
+  async getOrganizationInvitations(organizationId: string, user: AuthUser) {
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
+
+    this.organizationAccessService.assertOrganizationAdmin(membership);
+
+    const invitations = await this.prisma.organizationInvitation.findMany({
+      where: {
+        organizationId,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        acceptedAt: true,
+        revokedAt: true,
+        createdAt: true,
+        invitedBy: {
+          select: {
+            id: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    const now = new Date();
+
+    return {
+      invitations: invitations.map((invitation) => ({
+        ...invitation,
+        status:
+          invitation.status === "PENDING" && invitation.expiresAt <= now
+            ? "EXPIRED"
+            : invitation.status,
+      })),
+    };
+  }
+
+  async revokeInvitation(
+    organizationId: string,
+    invitationId: string,
+    user: AuthUser,
+  ) {
+    const { membership } =
+      await this.organizationAccessService.getOrganizationWithMembership(
+        organizationId,
+        user.id,
+      );
+
+    this.organizationAccessService.assertOrganizationAdmin(membership);
+
+    const invitation = await this.prisma.organizationInvitation.findFirst({
+      where: {
+        id: invitationId,
+        organizationId,
+      },
+      select: {
+        id: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+      },
+    });
+
+    if (!invitation) {
+      throw new NotFoundException("Invitation not found.");
+    }
+
+    // Admins can only manage invitations for regular members.
+    if (membership.role === "ADMIN" && invitation.role !== "MEMBER") {
+      throw new ForbiddenException(
+        "Admins can only revoke MEMBER invitations.",
+      );
+    }
+
+    // Make repeated revoke requests idempotent.
+    if (invitation.status === "REVOKED") {
+      return {
+        id: invitation.id,
+        status: invitation.status,
+      };
+    }
+
+    if (invitation.status === "ACCEPTED") {
+      throw new ConflictException("An accepted invitation cannot be revoked.");
+    }
+
+    const now = new Date();
+
+    if (invitation.expiresAt <= now) {
+      throw new ConflictException("An expired invitation cannot be revoked.");
+    }
+
+    // Update only an invitation that is still pending.
+    const result = await this.prisma.organizationInvitation.updateMany({
+      where: {
+        id: invitationId,
+        organizationId,
+        status: "PENDING",
+        expiresAt: {
+          gt: now,
+        },
+      },
+      data: {
+        status: "REVOKED",
+        revokedAt: now,
+      },
+    });
+
+    if (result.count === 0) {
+      // The invitation may have been accepted or revoked
+      // by another request while this request was running.
+      const current = await this.prisma.organizationInvitation.findFirst({
+        where: {
+          id: invitationId,
+          organizationId,
+        },
+        select: {
+          id: true,
+          status: true,
+        },
+      });
+
+      if (!current) {
+        throw new NotFoundException("Invitation not found.");
+      }
+
+      if (current.status === "REVOKED") {
+        return current;
+      }
+
+      throw new ConflictException("The invitation is no longer pending.");
+    }
+
+    return {
+      id: invitationId,
+      status: "REVOKED",
+    };
+  }
+
+  async acceptInvitation(token: string, currentUser: AuthUser) {
+    // 1. Retrieve the authenticated user's actual email.
+    const account = await this.prisma.user.findUnique({
+      where: {
+        id: currentUser.id,
+      },
+      select: {
+        id: true,
+        email: true,
+      },
+    });
+
+    if (!account) {
+      throw new UnauthorizedException("Authenticated user not found.");
+    }
+
+    // 2. Hash the raw invitation token.
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+
+    // 3. Find the invitation.
+    const invitation = await this.prisma.organizationInvitation.findUnique({
+      where: {
+        tokenHash,
+      },
+      select: {
+        id: true,
+        organizationId: true,
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        organization: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+          },
+        },
+      },
+    });
+
+    if (!invitation) {
+      throw new NotFoundException("Invitation not found or invalid.");
+    }
+
+    // 4. Validate invitation status.
+    if (invitation.status === InvitationStatus.ACCEPTED) {
+      throw new ConflictException("This invitation has already been accepted.");
+    }
+
+    if (invitation.status === InvitationStatus.REVOKED) {
+      throw new ConflictException("This invitation has been revoked.");
+    }
+
+    if (invitation.expiresAt <= new Date()) {
+      throw new ConflictException("This invitation has expired.");
+    }
+
+    // 5. Ensure the authenticated account matches the invited email.
+    const normalizedUserEmail = account.email.trim().toLowerCase();
+    const normalizedInvitationEmail = invitation.email.trim().toLowerCase();
+
+    if (normalizedUserEmail !== normalizedInvitationEmail) {
+      throw new ForbiddenException(
+        "This invitation was sent to a different email address.",
+      );
+    }
+
+    // 6. Check whether the user is already a member.
+    const existingMembership = await this.prisma.organizationMember.findUnique({
+      where: {
+        organizationId_userId: {
+          organizationId: invitation.organizationId,
+          userId: account.id,
+        },
+      },
+    });
+
+    if (existingMembership) {
+      throw new ConflictException(
+        "You are already a member of this organization.",
+      );
+    }
+
+    // 7. Atomically accept the invitation and create membership.
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const now = new Date();
+
+        // Claim the invitation only if it is still pending and valid.
+        const result = await tx.organizationInvitation.updateMany({
+          where: {
+            id: invitation.id,
+            tokenHash,
+            status: InvitationStatus.PENDING,
+            expiresAt: {
+              gt: now,
+            },
+          },
+          data: {
+            status: InvitationStatus.ACCEPTED,
+            acceptedAt: now,
+          },
+        });
+
+        if (result.count !== 1) {
+          throw new ConflictException(
+            "This invitation is no longer available.",
+          );
+        }
+
+        // Create organization membership.
+        await tx.organizationMember.create({
+          data: {
+            organizationId: invitation.organizationId,
+            userId: account.id,
+            role: invitation.role,
+          },
+        });
+
+        return {
+          message: "Invitation accepted successfully.",
+          organization: invitation.organization,
+          role: invitation.role,
+          acceptedAt: now,
+        };
+      });
+    } catch (error) {
+      // Handle a concurrent membership creation or existing membership.
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "P2002"
+      ) {
+        throw new ConflictException(
+          "You are already a member of this organization.",
+        );
+      }
+
+      throw error;
+    }
+  }
 }

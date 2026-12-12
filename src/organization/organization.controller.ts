@@ -75,4 +75,21 @@ export class OrganizationController {
   ) {
     return this.OrganizationService.sendInvitation(id, invitationBodyDto, user);
   }
+
+  @Get("/:id/invitations")
+  getOrganizationInvitations(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.OrganizationService.getOrganizationInvitations(id, user);
+  }
+
+  @Delete("/:id/invitations/:invitationId")
+  revokeInvitation(
+    @Param("id") id: string,
+    @Param("invitationId") invitationId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.OrganizationService.revokeInvitation(id, invitationId, user);
+  }
 }
