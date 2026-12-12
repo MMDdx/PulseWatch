@@ -67,7 +67,7 @@ export class OrganizationController {
     return this.OrganizationService.getOrganizationMembers(id, user);
   }
 
-  @Post("/:id/invintations")
+  @Post("/:id/invitations")
   sendInvitation(
     @Param("id") id: string,
     @Body() invitationBodyDto: CreateOrganizationInvitationDto,
