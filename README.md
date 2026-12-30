@@ -2,116 +2,103 @@
 
 **Know when your APIs stop beating.**
 
-Pulsewatch is a backend API monitoring platform built with **NestJS, TypeScript, PostgreSQL, Redis, and BullMQ**.
+Pulsewatch is a multi-tenant HTTP API monitoring platform built with **NestJS, TypeScript, PostgreSQL, Redis, and BullMQ**. It periodically checks configured HTTP endpoints, records monitoring history, detects incidents, and notifies organization administrators when a monitor reaches its automatic-pause threshold.
 
-It allows users to monitor HTTP endpoints, automatically perform scheduled health checks, track response history, detect incidents, and receive email notifications when something goes wrong.
+The project demonstrates production-oriented backend engineering concepts, including background job processing, recurring scheduling, distributed locking, rate limiting, JWT authentication, organization-scoped authorization, transactional workflows, and automated testing.
 
-The project focuses on backend engineering concepts such as background job processing, distributed locking, scheduled tasks, authentication, authorization, multi-tenant access control, and automated testing.
-
-**Live API:** https://pulsewatch-wviv.onrender.com
+| Resource | Link |
+|---|---|
+| Live API | [pulsewatch-wviv.onrender.com](https://pulsewatch-wviv.onrender.com) |
+| Backend repository | [MMDdx/pulsewatch](https://github.com/MMDdx/pulsewatch) |
+| Frontend repository | [MMDdx/pulse-watch-frontend](https://github.com/MMDdx/pulse-watch-frontend) |
 
 ---
 
-## Table of Contents
+## Contents
 
 - [Overview](#overview)
-- [Features](#features)
-- [How It Works](#how-it-works)
+- [Key capabilities](#key-capabilities)
 - [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Monitoring and Incident Management](#monitoring-and-incident-management)
-- [API Overview](#api-overview)
-- [Getting Started](#getting-started)
-- [Environment Variables](#environment-variables)
+- [Monitoring lifecycle](#monitoring-lifecycle)
+- [Technology stack](#technology-stack)
+- [API reference](#api-reference)
+- [Local development](#local-development)
+- [Docker development](#docker-development)
+- [Dockerized testing](#dockerized-testing)
+- [Environment variables](#environment-variables)
 - [Testing](#testing)
-- [Deployment](#deployment)
-- [Project Structure](#project-structure)
-- [Future Improvements](#future-improvements)
+- [Production deployment](#production-deployment)
+- [Project structure](#project-structure)
+- [Security considerations](#security-considerations)
+- [Roadmap](#roadmap)
+- [License](#license)
 
 ---
 
 ## Overview
 
-When an API goes down, even a short period of downtime can affect users and business operations. Manually checking endpoints is not a reliable solution, especially when multiple services need to be monitored.
+Unexpected API downtime can affect users, integrations, and business operations. Manually checking endpoints does not scale when a team operates multiple services or needs continuous visibility into availability and response times.
 
-Pulsewatch automates this process.
+Pulsewatch automates HTTP endpoint monitoring. Users create organizations, add monitors, and configure each monitor's check interval and timeout. The application schedules checks in the background, stores their results, and evaluates consecutive failures to identify service incidents.
 
-Users can create organizations, add HTTP monitors, and configure how frequently each endpoint should be checked. Pulsewatch schedules these checks in the background, stores their results, and detects consecutive failures.
+The platform also supports team workflows. Organization owners and administrators can invite colleagues by email, manage membership, and receive notifications when a monitor is automatically paused. Team members can acknowledge incidents, while monitoring recovery remains automated.
 
-When a monitor starts failing, Pulsewatch automatically creates an incident. If failures continue, the monitor can be paused to prevent unnecessary checks. When the endpoint recovers, the incident is automatically resolved.
+Pulsewatch consists of a REST API and a background processing system. The API and BullMQ processor currently run in the same NestJS application service; PostgreSQL and Redis provide persistent storage and queue infrastructure.
 
-The application is designed as a **REST API**, with monitoring and background processing handled on the backend.
+## Key capabilities
 
-## Features
+### Authentication and authorization
 
-### Authentication and Authorization
 - User registration and login.
-- JWT-based authentication.
-- Password hashing using Argon2.
-- Role-based access control for organizations.
-- Organization membership validation.
+- JWT-based authentication using Bearer tokens.
+- Password hashing with Argon2.
+- Organization-scoped authorization and membership checks.
+- Role-based permissions for `OWNER`, `ADMIN`, and `MEMBER` roles.
+- Redis-backed API rate limiting.
 
-### Organization Management
-- Create and manage organizations.
-- Add members to an organization.
-- Remove members.
-- Support for three organization roles:
-    - `OWNER`
-    - `ADMIN`
-    - `MEMBER`
-- Organization-scoped access to monitors and incidents.
+### Organization and team management
 
-### HTTP Monitoring
-- Create, update, pause, resume, and delete monitors.
+- Create and retrieve organizations.
+- List organization members and their roles.
+- Add and remove members, subject to role restrictions.
+- Invite users by email with an assigned organization role.
+- List, revoke, and reissue eligible invitations.
+- Accept invitations using a one-time token linked to the invited email address.
+- Invitation tokens are stored as hashes rather than plaintext tokens.
+
+### HTTP monitoring
+
+- Create, update, pause, resume, and delete HTTP monitors.
 - Configure check intervals and request timeouts.
-- Automatically schedule recurring health checks.
-- Store individual check results.
-- Track consecutive failures.
-- Retrieve paginated check history.
-- View monitor statistics.
+- Schedule recurring checks through BullMQ.
+- Trigger an on-demand check through the API.
+- Store individual check results with `SUCCESS`, `FAILURE`, or `TIMEOUT` status.
+- Retrieve paginated check history and monitor statistics.
+- Retrieve aggregated response-time time series for supported periods.
+- Track consecutive failures and automatically pause persistently failing monitors.
 
-### Incident Management
-- Automatically detect repeated failures.
-- Create incidents when failure thresholds are reached.
-- Prevent duplicate active incidents for the same monitor.
-- Automatically resolve incidents when a monitor recovers.
-- Retrieve incidents within an organization's scope.
+### Incident management
 
-### Background Processing
-- Scheduled monitoring jobs using BullMQ.
-- Redis-backed job queues.
-- Automatic retries with exponential backoff.
-- Distributed locking to prevent overlapping checks.
-- Automatic removal of scheduled jobs when a monitor is paused or deleted.
+- Open incidents after repeated monitor failures.
+- Prevent duplicate unresolved incidents for the same monitor.
+- Acknowledge incidents and record the acknowledging user and timestamp.
+- Automatically resolve open and acknowledged incidents after monitor recovery.
+- Create, list, and retrieve organization-scoped incidents.
 
-### Notifications
-- Email notifications when monitoring incidents occur.
-- Email delivery through the Maileroo API.
+### Dashboard and notifications
 
-### Security and Reliability
-- JWT authentication.
-- Argon2 password hashing.
-- Role-based authorization.
-- Organization-level access control.
-- Redis-backed rate limiting.
-- Distributed monitor locks.
+- Organization dashboard summary, including monitor and incident information.
+- Recent monitor and incident data for the dashboard.
+- Email notifications to organization owners and administrators when a monitor is automatically paused after repeated failures.
+- Email delivery through the Maileroo HTTP API.
 
----
+### Background processing and reliability
 
-## How It Works
-
-The monitoring process is automated and runs in the background.
-
-1. A user creates an HTTP monitor and configures its check interval and timeout.
-2. Pulsewatch registers a recurring job in BullMQ.
-3. BullMQ schedules the job through Redis.
-4. The worker receives the job and performs an HTTP request to the target endpoint.
-5. The result is stored in PostgreSQL.
-6. If the check fails repeatedly, Pulsewatch creates an incident and sends a notification.
-7. If failures continue to the configured threshold, the monitor is automatically paused.
-8. When a later successful check confirms recovery, the active incident is resolved.
-
-This approach keeps monitoring tasks separate from incoming HTTP requests, allowing the API to handle user operations while background jobs perform the actual checks.
+- Recurring monitoring jobs managed by BullMQ and Redis.
+- Redis-backed distributed locks to prevent overlapping checks for the same monitor.
+- Atomic database updates for consecutive failure tracking.
+- Automatic removal of recurring schedules when monitors are paused or deleted.
+- Queue retries with configured backoff behavior.
 
 ---
 
@@ -119,368 +106,555 @@ This approach keeps monitoring tasks separate from incoming HTTP requests, allow
 
 ```mermaid
 flowchart TD
-    Client["Client / API Consumer"]
+    Client[Frontend / API Client]
 
-    subgraph Application["Pulsewatch - NestJS Application"]
-        API["REST API"]
-        Auth["Authentication & Authorization"]
-        MonitorService["Monitor Services"]
-        IncidentService["Incident Services"]
-        Worker["BullMQ Worker"]
-        Checker["HTTP Monitor Checker"]
-        Notification["Notification Service"]
+    subgraph App[Pulsewatch NestJS Application]
+        API[REST API]
+        Auth[Authentication and Authorization]
+        Org[Organization Services]
+        Monitor[Monitor Services]
+        Incident[Incident Services]
+        Queue[Monitor Queue Service]
+        Worker[BullMQ Monitor Processor]
+        Checker[HTTP Monitor Checker]
+        Notify[Notification Service]
     end
 
-    Redis[("Redis")]
-    Queue["BullMQ Queue & Scheduler"]
-    Lock["Distributed Lock"]
-    DB[("PostgreSQL")]
-    Maileroo["Maileroo API"]
-    Target["External HTTP Endpoints"]
+    Redis[(Redis)]
+    DB[(PostgreSQL)]
+    Maileroo[Maileroo API]
+    Targets[External HTTP Endpoints]
 
     Client --> API
     API --> Auth
+    API --> Org
+    API --> Monitor
+    API --> Incident
     Auth --> DB
-    API --> MonitorService
-    API --> IncidentService
-
-    MonitorService --> DB
-    MonitorService --> Queue
+    Org --> DB
+    Monitor --> DB
+    Incident --> DB
+    Monitor --> Queue
     Queue <--> Redis
     Redis <--> Worker
-    Worker --> Lock
-    Lock <--> Redis
+    Worker <--> Redis
     Worker --> Checker
-    Checker --> Target
+    Checker --> Targets
     Checker --> DB
-    Checker --> IncidentService
-    IncidentService --> DB
-    IncidentService --> Notification
-    Notification --> Maileroo
+    Worker --> Incident
+    Incident --> DB
+    Worker --> Notify
+    Notify --> Maileroo
 ```
 
-**Main components:**
+### Core components
 
-- **NestJS:** Handles REST endpoints, authentication, business logic, and application modules.
-- **BullMQ:** Manages recurring monitoring jobs and background processing.
-- **Redis:** Provides queue storage, distributed locks, and rate-limiting storage.
-- **PostgreSQL:** Stores users, organizations, monitors, check results, and incidents.
-- **Prisma:** Provides type-safe database access.
-- **Maileroo:** Handles email delivery through its HTTP API.
-
-The API and BullMQ worker are currently deployed together in the same application service.
-
----
-
-## Tech Stack
-
-| Technology | Purpose |
+| Component | Responsibility |
 |---|---|
-| TypeScript | Main programming language |
-| NestJS | Backend framework |
-| Bun | Runtime and package management |
-| PostgreSQL | Relational database |
-| Prisma ORM | Database access and migrations |
-| Redis | Queue storage, locking, and rate limiting |
-| BullMQ | Background jobs and recurring scheduling |
-| ioredis | Redis communication |
-| Passport.js | Authentication strategy integration |
-| JWT | Stateless authentication |
+| NestJS | REST API, dependency injection, application modules, and business logic |
+| Prisma 7 | Type-safe PostgreSQL access and schema migrations |
+| PostgreSQL | Users, organizations, memberships, invitations, monitors, checks, and incidents |
+| Redis | BullMQ queue storage, distributed locks, and rate-limit storage |
+| BullMQ | Recurring monitoring jobs and asynchronous processing |
+| ioredis | Redis connections used by queues, locks, and rate limiting |
+| Passport and JWT | Authentication strategy and access-token validation |
 | Argon2 | Password hashing |
-| Maileroo | Email notifications |
-| Bun Test | Unit, integration, and E2E testing |
+| Maileroo | Transactional email delivery through an HTTP API |
 
-### Infrastructure and Hosting
+The API and monitoring processor currently run together in one service. They can be separated into distinct API and worker deployments later if independent scaling becomes necessary. If that architecture is adopted, the worker module must not also be started in the API process.
 
-| Service | Purpose |
-|---|---|
-| Render | Application hosting |
-| Neon | Managed PostgreSQL |
-| Upstash | Managed Redis |
+## Monitoring lifecycle
 
----
+1. An authorized organization member creates a monitor and configures its interval and timeout.
+2. The monitor queue service registers a recurring BullMQ job.
+3. BullMQ stores and schedules the job through Redis.
+4. The processor receives the job and checks that the monitor still exists and is active.
+5. The processor acquires a Redis lock for the monitor to avoid overlapping checks.
+6. The HTTP checker sends a request to the configured endpoint.
+7. The result is persisted as a monitor check in PostgreSQL.
+8. The processor updates the consecutive-failure counter and applies the incident rules.
+9. When the monitor recovers, its active incident is resolved automatically.
 
-## Monitoring and Incident Management
-
-Pulsewatch tracks the result of every monitoring attempt.
-
-A check can produce one of the following statuses:
-
-- `SUCCESS` — The HTTP endpoint responded successfully.
-- `FAILURE` — The endpoint returned an unsuccessful result or the request failed.
-- `TIMEOUT` — The request exceeded its configured timeout.
-
-### Failure Detection
-
-Pulsewatch uses consecutive failures to detect incidents.
+### Failure and recovery policy
 
 The current thresholds are:
 
 | Condition | Action |
 |---|---|
-| 3 consecutive failures | Open an incident |
-| 6 consecutive failures | Automatically pause the monitor |
-| Successful recovery check | Resolve the active incident |
+| 3 consecutive failed checks | Open an incident if no unresolved incident already exists |
+| 6 consecutive failed checks | Automatically pause the monitor and remove its recurring schedule |
+| Successful check after failures | Reset the consecutive-failure counter and resolve active incidents |
 
-These thresholds help avoid creating incidents after a single temporary failure while also preventing a continuously failing monitor from running indefinitely.
+An incident can be `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Acknowledgment records who acknowledged the incident and when. Acknowledgment does not stop monitoring or prevent automatic resolution after recovery.
 
-### Preventing Overlapping Checks
+### Distributed locking
 
-A distributed lock is acquired before a monitor check begins.
-
-This prevents multiple workers from processing the same monitor simultaneously. The lock uses a unique token and a Redis Lua script to ensure that only the process holding the correct token can release it.
-
-This is particularly important when background jobs are retried or multiple worker processes are running.
+Before checking a monitor, the processor attempts to acquire a Redis lock with a unique token and a TTL based on the monitor timeout. The lock prevents concurrent workers from running overlapping checks for the same monitor. Release is performed using the lock token so that a process cannot release a lock owned by another process. If a process fails before releasing the lock, the TTL allows the lock to expire.
 
 ---
 
-## API Overview
+## Technology stack
 
-All endpoints are exposed through a REST API. Protected endpoints require a JWT access token.
+| Technology | Purpose |
+|---|---|
+| TypeScript | Application language |
+| NestJS | Backend framework |
+| Bun | Package manager, scripts, and test runner |
+| Node.js | Runtime for the compiled production application |
+| PostgreSQL | Relational database |
+| Prisma 7 | ORM, generated client, and migrations |
+| Redis | Queue, locking, and rate-limit infrastructure |
+| BullMQ | Background jobs and recurring scheduling |
+| ioredis | Redis client |
+| Passport | Authentication integration |
+| JWT | Access-token authentication |
+| Argon2 | Password hashing |
+| Maileroo | Email delivery |
+| Docker Compose | Local services and containerized test environment |
+| Bun Test | Unit, integration, and E2E tests |
 
-Send the token using:
+### Hosted infrastructure
+
+| Service | Current use |
+|---|---|
+| Render | Hosts the NestJS API and monitoring processor |
+| Neon | Managed PostgreSQL for production |
+| Upstash | Managed Redis for production |
+| Cloudflare | Hosts the separate frontend deployment |
+
+The Docker setup currently supports local development and testing. Production hosting remains on the services listed above; publishing a production image to a container registry is a separate deployment step.
+
+---
+
+## API reference
+
+Protected endpoints require a JWT access token:
 
 ```http
 Authorization: Bearer <access_token>
 ```
 
+The following table summarizes the main routes. DTO validation, authorization, and supported query parameters are enforced by the API.
+
 ### Authentication
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/auth/register` | Register a new user |
-| POST | `/auth/login` | Authenticate a user |
+| `POST` | `/auth/register` | Register a user |
+| `POST` | `/auth/login` | Authenticate and return an access token |
 
-### Organizations
+### Organizations and members
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/organization` | Create an organization |
-| GET | `/organization` | Get the user's organizations |
-| GET | `/organization/:id` | Get an organization |
-| POST | `/organization/:id/members` | Add an organization member |
-| DELETE | `/organization/:id/members/:memberId` | Remove a member |
+| `POST` | `/organization` | Create an organization |
+| `GET` | `/organization` | List organizations accessible to the current user |
+| `GET` | `/organization/:id` | Retrieve organization details and current user's role |
+| `GET` | `/organization/:id/members` | List organization members |
+| `POST` | `/organization/:id/members` | Add an existing user by user identifier |
+| `DELETE` | `/organization/:id/members/:memberId` | Remove an organization member |
+
+### Organization invitations
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/organization/:id/invitations` | Create and email an invitation |
+| `GET` | `/organization/:id/invitations` | List organization invitations |
+| `DELETE` | `/organization/:id/invitations/:invitationId` | Revoke a pending invitation |
+| `POST` | `/invitations/accept` | Accept an invitation using its token |
+
+Invitation acceptance requires an authenticated user whose email matches the invited email address. Invitation tokens expire and are stored as hashes in the database.
 
 ### Monitors
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/organizations/:organizationId/monitors` | Create a monitor |
-| GET | `/organizations/:organizationId/monitors` | List monitors |
-| GET | `/organizations/:organizationId/monitors/:monitorId` | Get monitor details |
-| PATCH | `/organizations/:organizationId/monitors/:monitorId` | Update a monitor |
-| DELETE | `/organizations/:organizationId/monitors/:monitorId` | Delete a monitor |
-| POST | `/organizations/:organizationId/monitors/:monitorId/pause` | Pause a monitor |
-| POST | `/organizations/:organizationId/monitors/:monitorId/resume` | Resume a monitor |
-| GET | `/organizations/:organizationId/monitors/:monitorId/checks` | Get paginated check history |
-| GET | `/organizations/:organizationId/monitors/:monitorId/stats` | Get monitor statistics |
+| `POST` | `/organizations/:organizationId/monitors` | Create a monitor |
+| `GET` | `/organizations/:organizationId/monitors` | List organization monitors |
+| `GET` | `/organizations/:organizationId/monitors/:monitorId` | Retrieve monitor details |
+| `PATCH` | `/organizations/:organizationId/monitors/:monitorId` | Update a monitor |
+| `DELETE` | `/organizations/:organizationId/monitors/:monitorId` | Delete a monitor |
+| `POST` | `/organizations/:organizationId/monitors/:monitorId/pause` | Pause a monitor |
+| `POST` | `/organizations/:organizationId/monitors/:monitorId/resume` | Resume a monitor |
+| `POST` | `/organizations/:organizationId/monitors/:monitorId/check` | Enqueue an immediate check |
+| `GET` | `/organizations/:organizationId/monitors/:monitorId/checks` | Retrieve paginated check history |
+| `GET` | `/organizations/:organizationId/monitors/:monitorId/stats` | Retrieve monitor statistics |
+| `GET` | `/organizations/:organizationId/monitors/:monitorId/timeseries` | Retrieve aggregated time-series data |
+
+The time-series endpoint supports `period=1h`, `period=24h`, and `period=7d`. The manual-check endpoint enqueues background work; an HTTP `202 Accepted` response means the job was queued, not that the HTTP check has already completed.
 
 ### Incidents
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/incident/:organizationId` | Create an incident |
-| GET | `/incident/:organizationId` | List organization incidents |
-| GET | `/incident/:organizationId/:incidentId` | Get incident details |
+| `POST` | `/incident/:organizationId` | Create an incident |
+| `GET` | `/incident/:organizationId` | List organization incidents |
+| `GET` | `/incident/:organizationId/:incidentId` | Retrieve incident details |
+| `POST` | `/incident/:organizationId/:incidentId/acknowledge` | Acknowledge an incident |
 
-All organization-related resources are scoped to the user's organization membership and permissions.
+### Dashboard
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/organizations/:organizationId/dashboard` | Retrieve organization dashboard summary and recent activity |
+
+All organization resources are protected by membership and role checks. A user's access to one organization does not grant access to another organization's resources.
 
 ---
 
-## Getting Started
+## Local development
 
 ### Prerequisites
 
-Make sure you have the following installed:
+For running the backend directly on your machine, install:
 
 - [Bun](https://bun.sh/)
+- [Node.js](https://nodejs.org/) (for the compiled production runtime and tooling where needed)
 - [PostgreSQL](https://www.postgresql.org/)
 - [Redis](https://redis.io/)
 - [Git](https://git-scm.com/)
 
-### 1. Clone the Repository
+Docker-based development is also available and is described in the next section.
+
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/MMDdx/pulsewatch.git
-
 cd pulsewatch
 ```
 
-### 2. Install Dependencies
+### 2. Install dependencies
 
 ```bash
 bun install
 ```
 
-### 3. Configure Environment Variables
+### 3. Configure the environment
 
-Create a `.env` file in the project root and configure the required variables.
+Create a local `.env` file using the variables in [Environment variables](#environment-variables). Use a dedicated local PostgreSQL database and Redis instance.
 
-See the [Environment Variables](#environment-variables) section below.
-
-### 4. Generate the Prisma Client
+### 4. Generate Prisma Client
 
 ```bash
 bunx prisma generate --config prisma7.config.ts
 ```
 
-### 5. Run Database Migrations
+### 5. Apply development migrations
 
 ```bash
 bunx prisma migrate dev --config prisma7.config.ts
 ```
 
-### 6. Start the Application
+> **Database safety:** `migrate dev` is intended for a development database. Do not point it at the production Neon database. Use `prisma migrate deploy` when applying committed migrations to a deployment environment.
+
+### 6. Start the development server
 
 ```bash
 bun run start:dev
 ```
 
-The API should now be available at:
-
-```text
-http://localhost:3000
-```
+The API is available at `http://localhost:3000` by default. The root route returns a simple health response.
 
 ---
 
-## Environment Variables
+## Docker development
 
-Example configuration:
+The repository includes a multi-stage `Dockerfile`, `.dockerignore`, and `compose.yaml`. Docker Compose can run the API, PostgreSQL, and Redis together. The API process also starts the BullMQ monitoring processor through the current NestJS module configuration.
 
-```env
-# Application
-PORT=3000
-NODE_ENV=development
+### 1. Prerequisites
 
-# Database
-DATABASE_URL="postgresql://USER:PASSWORD@localhost:5432/api_monitoring"
-DIRECT_URL="postgresql://USER:PASSWORD@localhost:5432/api_monitoring"
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) or Docker Engine with the Compose plugin.
+- A copy of `.env.docker.example` named `.env.docker`.
 
-# Authentication
-JWT_SECRET="your_secret_key"
-EXPIRES_IN="30m"
+### 2. Configure local secrets
 
-# Redis
-REDIS_URL="redis://localhost:6379"
+On PowerShell:
 
-# Rate Limiting
-THROTTLER_KEY_PREFIX="api-monitoring:dev:throttler"
-
-# Maileroo
-MAILEROO_API_KEY="your_maileroo_api_key"
-MAIL_FROM_EMAIL="your_verified_sender@example.com"
-MAIL_FROM_NAME="Pulsewatch"
+```powershell
+Copy-Item .env.docker.example .env.docker
 ```
 
-**Notes:**
+On macOS/Linux:
 
-- `DATABASE_URL` is used for the application's database connection.
-- `DIRECT_URL` is used for direct database connections where required by the Prisma configuration.
-- `REDIS_URL` points to your Redis instance. Use the appropriate connection URL and TLS configuration for hosted Redis providers.
-- `JWT_SECRET` must be a strong, private secret.
-- The Maileroo sender address must be verified with your email provider.
+```bash
+cp .env.docker.example .env.docker
+```
 
-Never commit your real `.env` file or expose your credentials.
+Set a local JWT secret and your Maileroo configuration in `.env.docker`. Do not commit `.env.docker` or place production credentials in it.
+
+### 3. Start PostgreSQL and Redis
+
+```bash
+docker compose up -d postgres redis
+```
+
+Wait until both services report healthy:
+
+```bash
+docker compose ps
+```
+
+### 4. Apply migrations to the local Docker database
+
+```bash
+docker compose --profile tools run --build --rm migrate
+```
+
+This runs the committed Prisma migrations against the Compose PostgreSQL service. The Compose configuration supplies Docker-internal database URLs; it does not use the Neon production database.
+
+If the Docker base image registry is unavailable, the local Prisma CLI can also be used from the host. With the Compose PostgreSQL port mapped to `127.0.0.1:5433`, set `DIRECT_URL` temporarily to the local Docker database and run:
+
+```powershell
+$env:DIRECT_URL = "postgresql://pulsewatch:local_pulsewatch_password@127.0.0.1:5433/pulsewatch?schema=public"
+bunx prisma migrate deploy --config prisma7.config.ts
+Remove-Item Env:DIRECT_URL
+```
+
+Verify the host and database name before executing migrations. Never use a production URL for this local workflow.
+
+### 5. Build and start the API
+
+```bash
+docker compose up --build -d api
+```
+
+Check container health and logs:
+
+```bash
+docker compose ps
+docker compose logs -f api
+```
+
+The API should respond at `http://localhost:3000`.
+
+### Docker services
+
+| Service | Purpose | Default access |
+|---|---|---|
+| `api` | NestJS REST API and BullMQ processor | `http://localhost:3000` |
+| `postgres` | Local application database | Host-bound to `127.0.0.1:5433` |
+| `redis` | Application queue, locks, and rate limiting | Internal Docker network |
+
+The Compose API service uses `NODE_ENV=development` with local, non-TLS Redis. Production configuration must continue to use authenticated TLS Redis or another explicitly supported secure deployment connection.
+
+---
+
+## Dockerized testing
+
+The `tests` Compose profile provides isolated PostgreSQL and Redis services plus a Bun test-runner container. It keeps test infrastructure separate from the normal local application database and Redis service.
+
+### 1. Start test dependencies
+
+```bash
+docker compose --profile tests up -d postgres-test redis-test
+```
+
+### 2. Apply test database migrations
+
+```bash
+docker compose --profile tests run --build --rm migrate-test
+```
+
+### 3. Run E2E tests in Docker
+
+```bash
+docker compose --profile tests run --build --rm test
+```
+
+### 4. Run integration tests in Docker
+
+```bash
+docker compose --profile tests run --rm test bun run test:integration
+```
+
+The integration-test service must set `REDIS_HOST=redis-test` and `REDIS_PORT=6379`, because integration tests that create their own Redis connection use these variables. Within a container, `127.0.0.1` refers to that container itself; Docker service names are used for container-to-container communication.
+
+### Latest reported Docker test results
+
+The latest test output provided for this repository reported:
+
+| Suite | Result |
+|---|---:|
+| E2E | 131 passed, 0 failed |
+| Integration | 8 passed, 0 failed |
+
+These are results from the reported local Docker runs, not a guarantee that every future commit has passed. Run the commands above after making changes.
+
+### Useful Docker commands
+
+```bash
+# List services and health status
+docker compose ps
+
+# Follow API logs
+docker compose logs -f api
+
+# Run E2E tests
+docker compose --profile tests run --rm test
+
+# Run integration tests
+docker compose --profile tests run --rm test bun run test:integration
+
+# Stop containers but preserve named volumes
+docker compose down
+```
+
+> **Warning:** Avoid `docker compose down -v` during routine cleanup. The `-v` option deletes named volumes, including local PostgreSQL and Redis data for this Compose project.
+
+---
+
+## Environment variables
+
+The exact values depend on whether the application runs locally, in Docker, or in production. Never commit actual secrets.
+
+| Variable | Purpose | Example / notes |
+|---|---|---|
+| `NODE_ENV` | Runtime environment | `development`, `test`, or `production` |
+| `PORT` | HTTP server port | `3000` |
+| `DATABASE_URL` | Application PostgreSQL connection | Use the pooled URL where appropriate for hosted PostgreSQL |
+| `DIRECT_URL` | Direct PostgreSQL connection used by Prisma CLI/configuration | Use a direct, non-pooled connection for migrations when required by the provider |
+| `JWT_SECRET` | Signs JWT access tokens | Use a strong, unique secret per environment |
+| `EXPIRES_IN` | JWT expiration setting | For example, `30m` |
+| `REDIS_URL` | Redis connection for BullMQ, locks, and rate limiting | Local example: `redis://redis:6379`; hosted Redis may require `rediss://` and authentication |
+| `REDIS_HOST` | Host used by integration tests that create a direct Redis connection | Docker test service: `redis-test` |
+| `REDIS_PORT` | Port used by integration tests that create a direct Redis connection | Docker test service: `6379` |
+| `THROTTLER_KEY_PREFIX` | Namespace for rate-limit keys | Use an environment-specific prefix |
+| `MAILEROO_API_KEY` | Maileroo API authentication | Keep secret |
+| `MAIL_FROM_EMAIL` | Verified sender email address | Must be configured with Maileroo |
+| `MAIL_FROM_NAME` | Sender display name | `Pulsewatch` |
+| `FRONTEND_ORIGIN` | Allowed frontend origin(s) for CORS | Use the actual frontend origin; local example: `http://localhost:5173` |
+| `FRONTEND_URL` | Base URL used when generating invitation links | Use the actual frontend URL |
+
+The Docker Compose file supplies the local database and Redis URLs for its services. `.env.docker` supplies local application secrets and email settings. The test profile loads `.env.test` and overrides database and Redis connection values with Docker service names.
 
 ---
 
 ## Testing
 
-Pulsewatch includes multiple levels of testing to verify application behavior.
+Pulsewatch uses Bun's test runner for unit, integration, and end-to-end testing.
 
-### Unit Tests
+### Unit tests
 
 ```bash
 bun test
 ```
 
-### Integration Tests
+### Integration tests
 
 ```bash
 bun run test:integration
 ```
 
-Integration tests cover interactions between components such as the monitor checker, Redis locks, BullMQ jobs, and incident management.
+Integration tests exercise interactions between services such as monitor processing, Redis locking, queue behavior, and incident management.
 
-### End-to-End Tests
+### End-to-end tests
 
 ```bash
 bun run test:e2e
 ```
 
-E2E tests verify application behavior through HTTP requests, including authentication, organization permissions, monitor operations, and incident access.
+E2E tests exercise application behavior through HTTP requests, including authentication, organization permissions, monitor operations, invitations, dashboard access, and incident workflows.
 
-### Build
+### Type checking and production build
 
 ```bash
+bunx tsc --noEmit
 bun run build
 ```
 
----
-
-## Deployment
-
-The application is deployed using:
-
-- **Render** for hosting the NestJS application.
-- **Neon** for PostgreSQL.
-- **Upstash** for Redis.
-
-The production application uses environment variables for its database, Redis, authentication, and email configuration.
-
-The API and background worker currently run within the same deployed service. For continuous monitoring workloads, an always-on deployment is recommended, since some free hosting plans can suspend services after periods of inactivity.
-
-**Live API:** https://pulsewatch-wviv.onrender.com
+For Dockerized E2E and integration tests, use the commands in [Dockerized testing](#dockerized-testing).
 
 ---
 
-## Project Structure
+## Production deployment
 
-The application follows NestJS's modular architecture.
+The current hosted deployment uses:
+
+- **Render** for the NestJS API and monitoring processor.
+- **Neon** for managed PostgreSQL.
+- **Upstash** for managed Redis.
+- **Cloudflare** for the separate frontend.
+
+Live API: [https://pulsewatch-wviv.onrender.com](https://pulsewatch-wviv.onrender.com)
+
+### Production configuration notes
+
+- Set `NODE_ENV=production` in the hosted backend environment.
+- Use production PostgreSQL credentials and the appropriate pooled/direct connection URLs.
+- Use authenticated TLS Redis (`rediss://`) or another explicitly supported secure Redis connection. Do not use the local unauthenticated Compose Redis URL in production.
+- Configure a strong, private `JWT_SECRET`.
+- Configure `FRONTEND_ORIGIN` and `FRONTEND_URL` to match the deployed frontend origin.
+- Configure Maileroo credentials and a verified sender address.
+- Apply committed Prisma migrations with `prisma migrate deploy`; do not run `migrate dev` against production.
+- The API and monitoring processor currently run in the same service. Use an always-on service for continuous monitoring workloads.
+
+The Docker setup currently documents reproducible local development and testing. A published production Docker image and automated image-release pipeline are not part of this deployment description.
+
+---
+
+## Project structure
 
 ```text
-src/
-├── auth/                 # Registration, login, JWT authentication
-├── common/               # Shared services, guards, decorators, utilities
-├── incident/             # Incident creation, retrieval, and resolution
-├── monitor/              # Monitor management and HTTP checking
-├── notifications/        # Email notification service
-├── organization/         # Organizations and membership management
-├── prisma/               # Prisma service and database integration
-├── generated/
-│   └── prisma/           # Generated Prisma client
-├── app.module.ts
-└── main.ts
-
-prisma/
-├── migrations/           # Database migrations
-└── schema.prisma         # Database schema
-
-test/
-├── e2e/                  # End-to-end tests
-└── integration/          # Integration tests
-
-prisma7.config.ts         # Prisma configuration
+.
+├── prisma/
+│   ├── migrations/              # Committed database migrations
+│   └── schema.prisma            # Prisma data model
+├── src/
+│   ├── auth/                    # Registration, login, JWT authentication
+│   ├── common/                  # Shared guards, decorators, and utilities
+│   ├── dashboard/               # Organization dashboard endpoints
+│   ├── incident/                # Incident creation, acknowledgment, and resolution
+│   ├── monitor/                 # Monitor CRUD, checks, queue, processor, and locks
+│   ├── notifications/           # Maileroo notification integration
+│   ├── organization/             # Organizations, membership, and invitations
+│   ├── prisma/                  # Prisma service and database integration
+│   ├── user/                    # User-related functionality
+│   ├── generated/prisma/        # Generated Prisma Client (not committed)
+│   ├── app.module.ts
+│   └── main.ts
+├── test/
+│   ├── e2e/                     # HTTP-level end-to-end tests
+│   └── integration/             # Cross-service integration tests
+├── Dockerfile
+├── .dockerignore
+├── compose.yaml                 # Local and test service definitions
+├── .env.docker.example          # Local Docker environment template
+├── prisma7.config.ts            # Prisma 7 CLI configuration
+├── package.json
+└── bun.lock
 ```
 
 ---
 
-## Future Improvements
+## Security considerations
 
-Some ideas for extending Pulsewatch:
+- Passwords are hashed with Argon2; plaintext passwords must never be stored.
+- Protected API routes require JWT authentication.
+- Organization membership and role checks are enforced by the backend, not only by frontend visibility rules.
+- Invitation tokens are generated using cryptographically secure randomness and stored as hashes.
+- Redis-backed rate limiting and distributed locking are used to improve reliability and protect shared operations.
+- Production Redis connections must use the secure connection mode required by the application configuration.
+- Secrets belong in environment variables or a secrets manager, never in source control or Docker images.
+- Do not expose database URLs, Redis credentials, JWTs, invitation tokens, or Maileroo API keys in logs.
 
-- Support additional monitor types, such as TCP and DNS checks.
-- Add a public status page for organizations.
-- Introduce response-time charts and historical performance analytics.
-- Add configurable incident thresholds.
-- Support Slack and Discord notifications.
-- Add webhook integrations.
-- Introduce separate API and worker deployments for better scalability.
-- Add more advanced monitoring metrics and alerting rules.
+The current authentication model uses JWT Bearer tokens. Review token storage, expiration, session invalidation, CORS, and deployment headers as part of the production security configuration.
+
+---
+
+## Roadmap
+
+Potential future improvements include:
+
+- Separate API and worker deployments for independent scaling.
+- Public organization status pages.
+- Additional monitor types, such as TCP and DNS checks.
+- Configurable incident thresholds.
+- Slack, Discord, and webhook notifications.
+- More advanced alerting rules and performance analytics.
+- Automated CI/CD for tests, Docker image builds, and image publication to a container registry.
 
 ---
 
 ## License
 
-No license has been added to this repository yet.
+No license file is currently included in this repository. Unless a license is added, standard open-source reuse and redistribution permissions should not be assumed.
