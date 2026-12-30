@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { Processor, WorkerHost } from "@nestjs/bullmq";
 import type { Job } from "bullmq";
 
@@ -12,6 +13,8 @@ import { IncidentService } from "../incident/incident.service.js";
 
 @Processor("monitor-checks")
 export class MonitorProcessor extends WorkerHost {
+  private readonly logger = new Logger(MonitorProcessor.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly monitorCheckerService: MonitorCheckerService,
@@ -25,11 +28,9 @@ export class MonitorProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ monitorId: string }>): Promise<void> {
-    console.log("PROCESSOR STARTED:", job.id, job.name);
-
     // 1. Make sure this is the expected job.
     if (job.name !== "check-monitor") {
-      console.log("Unexpected job name:", job.name);
+      this.logger.warn(`Unexpected job name: ${job.name}, jobId=${job.id}`);
       return;
     }
 
@@ -41,12 +42,12 @@ export class MonitorProcessor extends WorkerHost {
     });
 
     if (!initialMonitor) {
-      console.log("Monitor not found!");
+      this.logger.debug(`Monitor not found: monitorId=${monitorId}`);
       return;
     }
 
     if (initialMonitor.status !== MonitorStatus.ACTIVE) {
-      console.log("Monitor is paused; skipping check.");
+      this.logger.debug(`Skipping paused monitor: monitorId=${monitorId}`);
       return;
     }
 
@@ -63,7 +64,9 @@ export class MonitorProcessor extends WorkerHost {
     );
 
     if (!lockToken) {
-      console.log("Another check is running for this monitor. Skipping.");
+      this.logger.debug(
+        `Check skipped because another check is running: monitorId=${monitorId}`,
+      );
       return;
     }
 
@@ -77,21 +80,21 @@ export class MonitorProcessor extends WorkerHost {
       });
 
       if (!monitor || monitor.status !== MonitorStatus.ACTIVE) {
-        console.log("Monitor is no longer active. Skipping.");
+        this.logger.debug(
+          `Monitor is no longer active. Skipping check: monitorId=${monitorId}`,
+        );
         return;
       }
 
       // 6. Perform HTTP check.
-      console.log("Starting HTTP check...");
-
       const result = await this.monitorCheckerService.check(monitor);
 
-      console.log("Check result:", result);
+      this.logger.debug(
+        `Monitor check completed: monitorId=${monitorId}, status=${result.status}`,
+      );
 
       // 7. Save MonitorCheck.
       await this.monitorCheckService.createCheck(monitor.id, result);
-
-      console.log("MonitorCheck saved successfully!");
 
       // 8. Update failure counter and determine required actions.
       const outcome = await this.prisma.$transaction(async (tx) => {
@@ -177,7 +180,11 @@ export class MonitorProcessor extends WorkerHost {
         const resolved =
           await this.incidentService.resolveIncidentForMonitor(monitorId);
 
-        console.log(`Resolved incidents: ${resolved.count}`);
+        if (resolved.count > 0) {
+          this.logger.log(
+            `Resolved ${resolved.count} incident(s): monitorId=${monitorId}`,
+          );
+        }
       }
 
       // 11. Open an incident after three consecutive failures.
@@ -187,36 +194,44 @@ export class MonitorProcessor extends WorkerHost {
           `${monitor.name} is experiencing downtime`,
         );
 
-        console.log("Incident opened or already exists.");
+        this.logger.debug(
+          `Incident handling triggered after consecutive failures: monitorId=${monitorId}`,
+        );
       }
     } finally {
       // 12. Always attempt to release Redis lock.
       try {
         await this.monitorLockService.release(monitorId, lockToken);
-        console.log("Monitor lock released.");
-      } catch (error) {
-        console.error("Failed to release monitor lock:", error);
-        // Redis TTL will eventually expire the lock.
+      } catch {
+        this.logger.error(
+          `Failed to release monitor lock: monitorId=${monitorId}. Redis TTL will eventually expire the lock.`,
+        );
       }
     }
 
     // 13. Notify organization administrators after releasing the lock.
     if (shouldNotify && monitorForNotification) {
-      console.log("FAILURE THRESHOLD REACHED!");
+      this.logger.warn(
+        `Monitor automatically paused after six consecutive failures: monitorId=${monitorId}`,
+      );
 
+      // Remove the recurring scheduler.
       try {
         const removed =
           await this.monitorQueueService.removeMonitorCheck(monitorId);
 
-        if (removed) {
-          console.log("Recurring scheduler successfully removed.");
-        } else {
-          console.warn("Recurring scheduler was not found.");
+        if (!removed) {
+          this.logger.debug(
+            `Recurring scheduler was not found: monitorId=${monitorId}`,
+          );
         }
-      } catch (error) {
-        console.error("Failed to remove recurring scheduler:", error);
+      } catch {
+        this.logger.error(
+          `Failed to remove recurring scheduler: monitorId=${monitorId}`,
+        );
       }
 
+      // Find organization administrators.
       const recipients = await this.prisma.organizationMember.findMany({
         where: {
           organizationId: monitorForNotification.organizationId,
@@ -233,8 +248,13 @@ export class MonitorProcessor extends WorkerHost {
         },
       });
 
-      console.log("Recipients found:", recipients.length);
+      if (recipients.length === 0) {
+        this.logger.debug(
+          `No organization administrators found for monitor notification: monitorId=${monitorId}`,
+        );
+      }
 
+      // Send notifications.
       const results = await Promise.allSettled(
         recipients.map((recipient) =>
           this.notificationsService.sendEmail(
@@ -249,20 +269,22 @@ Please investigate the issue and resume the monitor when appropriate.`,
         ),
       );
 
-      results.forEach((result, index) => {
-        if (result.status === "rejected") {
-          console.error(
-            `Failed to notify ${recipients[index].user.email}:`,
-            result.reason,
-          );
-        } else {
-          console.log(`Notification sent to ${recipients[index].user.email}`);
-        }
-      });
+      const failedCount = results.filter(
+        (result) => result.status === "rejected",
+      ).length;
 
-      console.log("Notification process completed.");
+      const sentCount = results.length - failedCount;
+
+      // Log notification summary without exposing recipient emails.
+      if (failedCount > 0) {
+        this.logger.error(
+          `Monitor pause notifications completed with failures: monitorId=${monitorId}, sent=${sentCount}, failed=${failedCount}`,
+        );
+      } else {
+        this.logger.log(
+          `Monitor pause notifications completed: monitorId=${monitorId}, sent=${sentCount}`,
+        );
+      }
     }
-
-    console.log("PROCESSOR COMPLETED:", job.id);
   }
 }
