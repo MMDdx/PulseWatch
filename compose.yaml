@@ -1,0 +1,193 @@
+
+services:
+  # =========================
+  # Main PostgreSQL database
+  # =========================
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pulsewatch
+      POSTGRES_PASSWORD: local_pulsewatch_password
+      POSTGRES_DB: pulsewatch
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulsewatch -d pulsewatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # =========================
+  # Main Redis instance
+  # =========================
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # =========================
+  # NestJS API + BullMQ worker
+  # =========================
+  api:
+    build:
+      context: .
+      target: runner
+    env_file:
+      - .env.docker
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+
+      DATABASE_URL: "postgresql://pulsewatch:local_pulsewatch_password@postgres:5432/pulsewatch?schema=public"
+      DIRECT_URL: "postgresql://pulsewatch:local_pulsewatch_password@postgres:5432/pulsewatch?schema=public"
+
+      REDIS_URL: "redis://redis:6379"
+
+      FRONTEND_ORIGIN: "http://localhost:5173"
+      FRONTEND_URL: "http://localhost:5173"
+
+    ports:
+      - "127.0.0.1:3000:3000"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    init: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # =========================
+  # Isolated PostgreSQL for tests
+  # =========================
+  postgres-test:
+    profiles:
+      - tests
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pulsewatch_test
+      POSTGRES_PASSWORD: pulsewatch_test_password
+      POSTGRES_DB: api_monitoring_test
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U pulsewatch_test -d api_monitoring_test
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # =========================
+  # Isolated Redis for tests
+  # =========================
+  redis-test:
+    profiles:
+      - tests
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # =========================
+  # Apply test database migrations
+  # =========================
+  migrate-test:
+    profiles:
+      - tests
+    build:
+      context: .
+      target: build
+    env_file:
+      - .env.test
+    environment:
+      NODE_ENV: test
+      DATABASE_URL: "postgresql://pulsewatch_test:pulsewatch_test_password@postgres-test:5432/api_monitoring_test?schema=public"
+      DIRECT_URL: "postgresql://pulsewatch_test:pulsewatch_test_password@postgres-test:5432/api_monitoring_test?schema=public"
+      REDIS_URL: "redis://redis-test:6379"
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+    command:
+      - bunx
+      - prisma
+      - migrate
+      - deploy
+      - --config
+      - prisma7.config.ts
+    restart: "no"
+
+  # =========================
+  # Dockerized E2E test runner
+  # =========================
+  test:
+    profiles:
+      - tests
+    build:
+      context: .
+      target: build
+    env_file:
+      - .env.test
+    environment:
+      NODE_ENV: test
+
+      DATABASE_URL: "postgresql://pulsewatch_test:pulsewatch_test_password@postgres-test:5432/api_monitoring_test?schema=public"
+      DIRECT_URL: "postgresql://pulsewatch_test:pulsewatch_test_password@postgres-test:5432/api_monitoring_test?schema=public"
+
+      REDIS_URL: "redis://redis-test:6379"
+      REDIS_HOST: "redis-test"
+      REDIS_PORT: "6379"
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+      redis-test:
+        condition: service_healthy
+    command: ["bun", "run", "test:e2e"]
+    restart: "no"
+
+  # =========================
+  # Main database migration runner
+  # =========================
+  migrate:
+    profiles:
+      - tools
+    build:
+      context: .
+      target: build
+    env_file:
+      - .env.docker
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: "postgresql://pulsewatch:local_pulsewatch_password@postgres:5432/pulsewatch?schema=public"
+      DIRECT_URL: "postgresql://pulsewatch:local_pulsewatch_password@postgres:5432/pulsewatch?schema=public"
+      REDIS_URL: "redis://redis:6379"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - bunx
+      - prisma
+      - migrate
+      - deploy
+      - --config
+      - prisma7.config.ts
+    restart: "no"
+
+volumes:
+  postgres_data:
+  redis_data:
+  postgres_test_data:

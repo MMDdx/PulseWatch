@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+.git
+.idea
+.vscode
+
+.env
+.env.*
+!.env.example
+!.env.docker.example
+.env.docker
+
+src/generated/prisma
+
+*.log
+*.tsbuildinfo
